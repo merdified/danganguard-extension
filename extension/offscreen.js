@@ -405,28 +405,101 @@
     return merged;
   }
 
+  const MODEL_DB_NAME = "danganguard-model-cache";
+  const MODEL_DB_VERSION = 1;
+  let modelDbPromise = null;
+
+  function openModelDb() {
+    if (modelDbPromise) return modelDbPromise;
+    modelDbPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("IndexedDB unavailable"));
+        return;
+      }
+      const req = indexedDB.open(MODEL_DB_NAME, MODEL_DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("models")) {
+          db.createObjectStore("models", { keyPath: "id" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+    }).catch(() => null);
+    return modelDbPromise;
+  }
+
+  async function readModelFromIdb(spec) {
+    const db = await openModelDb();
+    if (!db) return null;
+    try {
+      const row = await new Promise((resolve) => {
+        const tx = db.transaction("models", "readonly");
+        const req = tx.objectStore("models").get(spec.id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+      if (!row || !row.bytes) return null;
+      const expectedSha = String(spec.sha256 || "");
+      const bytes = new Uint8Array(row.bytes);
+      if (expectedSha && row.sha256 !== expectedSha) return null;
+      if (spec.sizeBytes && bytes.byteLength !== spec.sizeBytes) return null;
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function writeModelToIdb(spec, bytes) {
+    const db = await openModelDb();
+    if (!db) return false;
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("models", "readwrite");
+        tx.objectStore("models").put({
+          id: spec.id,
+          sha256: String(spec.sha256 || ""),
+          bytes: bytes.slice().buffer,
+          updatedAt: Date.now(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error("IDB write failed"));
+      });
+      return true;
+    } catch (err) {
+      console.warn("[danganguard] IndexedDB model cache write failed:", err);
+      return false;
+    }
+  }
+
   async function loadModelBytes(spec) {
     const onnxFile = spec.onnxFile;
-    const localUrl = chrome.runtime.getURL(`models/${onnxFile}`);
+    const cacheKeyUrl = `https://cache.danganguard.local/v1/${onnxFile}?sha256=${encodeURIComponent(spec.sha256 || "")}`;
 
-    // 1. Check Cache Storage
+    // 1. Check Cache Storage (https:// synthetic key; Chromium rejects chrome-extension:// in cache.put)
     if (typeof caches !== "undefined") {
       try {
         const cache = await caches.open(DG.MODEL_CACHE_NAME);
-        const cached = await cache.match(localUrl);
+        const cached = await cache.match(cacheKeyUrl);
         if (cached && cached.ok) {
           const bytes = new Uint8Array(await cached.arrayBuffer());
           if (!spec.sizeBytes || bytes.byteLength === spec.sizeBytes) {
             return bytes;
           }
-          await cache.delete(localUrl);
+          await cache.delete(cacheKeyUrl);
         }
-      } catch (_) {
-        // Continue to local/remote fallback.
+      } catch (err) {
+        console.warn("[danganguard] Cache Storage read failed:", err);
       }
     }
 
-    // 2. Check packaged extension asset (local dev override; do not duplicate into Cache Storage)
+    // 1b. Check IndexedDB fallback cache
+    const idbBytes = await readModelFromIdb(spec);
+    if (idbBytes) {
+      return idbBytes;
+    }
+
+    // 2. Check packaged extension asset (local dev override; do not duplicate into cache)
     const localCandidates = [onnxFile];
     if (spec.localOnnxFile && spec.localOnnxFile !== onnxFile) {
       localCandidates.push(spec.localOnnxFile);
@@ -456,19 +529,30 @@
       const bytes = await readResponseWithProgress(res, spec.id, spec.sizeBytes);
       await verifyChecksum(bytes, spec.sha256, spec.id);
 
+      let storedInCache = false;
       if (typeof caches !== "undefined") {
         try {
           const cache = await caches.open(DG.MODEL_CACHE_NAME);
+          const keys = await cache.keys();
+          for (const req of keys) {
+            if (req.url.includes(`/v1/${onnxFile}`) && req.url !== cacheKeyUrl) {
+              await cache.delete(req);
+            }
+          }
           const toStore = new Response(bytes, {
             headers: {
               "Content-Type": "application/octet-stream",
               "Content-Length": String(bytes.byteLength),
             },
           });
-          await cache.put(localUrl, toStore);
-        } catch (_) {
-          // Non-fatal cache write failure (e.g. quota exceeded).
+          await cache.put(cacheKeyUrl, toStore);
+          storedInCache = true;
+        } catch (err) {
+          console.warn("[danganguard] Cache Storage write failed, falling back to IndexedDB:", err);
         }
+      }
+      if (!storedInCache) {
+        await writeModelToIdb(spec, bytes);
       }
       return bytes;
     }
@@ -562,6 +646,19 @@
     const pref = browserModelPreference || "auto";
     if (activeSession && !forceReinit && lastPreference === pref) {
       return getStatusSnapshot();
+    }
+    if (activeSession && !forceReinit) {
+      const alreadySatisfied =
+        ((pref === "danganguard" || pref === "danganguard-fast") && activeModelId === "danganguard") ||
+        ((pref === "danganguard-cpu" || pref === "danganguard-lite") && activeModelId === "danganguard-cpu") ||
+        (pref === "auto" &&
+          activeModelId === "danganguard" &&
+          typeof probeMs === "number" &&
+          probeMs <= DG.WEBGPU_PROBE_MAX_MS);
+      if (alreadySatisfied) {
+        lastPreference = pref;
+        return getStatusSnapshot();
+      }
     }
 
     await releaseActiveSession();

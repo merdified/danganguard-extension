@@ -84,6 +84,7 @@
                 <option value="danganguard-cpu">Browser CPU · danganguard-cpu</option>
               </select>
               <p id="modelHint" class="text-xs text-base-content/55">Picks WebGPU when fast, otherwise falls back to multi-threaded CPU.</p>
+              <p class="text-xs text-base-content/55 pt-1">Experimental Desktop Companion App (higher-accuracy local GPU) coming soon via <a href="https://buymeacoffee.com/merdified" target="_blank" rel="noopener noreferrer" class="link link-primary">Buy Me a Coffee</a> — enable under Advanced.</p>
             </div>
           </div>
         </div>
@@ -224,7 +225,7 @@
                 <label class="flex items-start justify-between gap-3 cursor-pointer">
                   <span class="flex flex-col gap-0.5">
                     <span class="text-sm leading-snug">Check video and GIF thumbnails</span>
-                    <span class="text-xs text-base-content/55">Screens video/GIF preview images (turning off both this and multi-frame skips AI checks on videos/GIFs)</span>
+                    <span class="text-xs text-base-content/55">Screens video/GIF preview images (turning off both this and multi-frame skips visual checks on videos/GIFs)</span>
                   </span>
                   <input type="checkbox" id="includeVideoThumbs" class="toggle mt-0.5" />
                 </label>
@@ -238,9 +239,19 @@
                 <label class="flex items-start justify-between gap-3 cursor-pointer">
                   <span class="flex flex-col gap-0.5">
                     <span class="text-sm leading-snug">Check profile icons (avatars)</span>
-                    <span class="text-xs text-base-content/55">Also AI-checks user profile pictures (cached locally, off by default)</span>
+                    <span class="text-xs text-base-content/55">Also visually checks user profile pictures (cached locally, off by default)</span>
                   </span>
                   <input type="checkbox" id="includeProfileIcons" class="toggle mt-0.5" />
+                </label>
+                <label class="flex items-start justify-between gap-3 cursor-pointer">
+                  <span class="flex flex-col gap-0.5">
+                    <span class="flex items-center gap-2 text-sm leading-snug">
+                      <span>Desktop Companion App</span>
+                      <span class="badge badge-sm badge-ghost leading-none">Experimental</span>
+                    </span>
+                    <span class="text-xs text-base-content/55">Connects to the experimental local GPU companion app (Buy Me a Coffee, 127.0.0.1:8765) when running; falls back to browser mode otherwise.</span>
+                  </span>
+                  <input type="checkbox" id="useCompanionApp" class="toggle mt-0.5" />
                 </label>
               </div>
 
@@ -279,6 +290,7 @@
           href="https://buymeacoffee.com/merdified"
           target="_blank"
           rel="noopener noreferrer"
+          title="Free forever — if danganguard saved your playthrough, buy me a coffee"
           class="btn btn-xs btn-soft btn-primary gap-1"
         >
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
@@ -368,7 +380,7 @@
         </div>
         <h3 class="text-sm font-bold leading-snug">Enjoying a spoiler-free feed?</h3>
         <p id="donateModalText" class="py-2 text-xs leading-relaxed text-base-content/75">
-          danganguard has hidden 10+ spoilers for you so far. If it's been helpful, consider buying me a coffee!
+          danganguard has hidden 10+ spoilers for you so far. Free forever — if it saved your playthrough, consider buying me a coffee! Supporters help fund better models and get access to the upcoming experimental Desktop Companion App.
         </p>
         <div class="modal-action mt-3 flex items-center justify-end gap-2">
           <button id="donateLaterBtn" type="button" class="btn btn-xs btn-ghost">Maybe later</button>

@@ -910,14 +910,18 @@
 
   function updateActiveBackendFromEngine(engine) {
     if (!engine) return;
-    if (engine.browserRuntime) {
+    if (engine.status === (DG.ENGINE_STATUS && DG.ENGINE_STATUS.LOCAL_SERVER)) {
+      activeBackend = "local";
+    } else if (engine.browserRuntime) {
       activeBackend = String(engine.browserRuntime);
     }
   }
 
   function updateActiveBackendFromResp(resp) {
     if (!resp) return;
-    if (resp.runtime) {
+    if (resp.engineStatus === (DG.ENGINE_STATUS && DG.ENGINE_STATUS.LOCAL_SERVER)) {
+      activeBackend = "local";
+    } else if (resp.runtime) {
       activeBackend = String(resp.runtime);
     }
   }
@@ -2617,6 +2621,13 @@
         if (resp.activeModel) {
           syncActiveModel(resp.activeModel, true);
         }
+        if (dlToastShown && dlToastEl) {
+          renderDownloadToast({
+            phase: "ready",
+            modelId: resp.activeModel || activeModelId,
+            percent: 100,
+          });
+        }
 
         const byId = new Map(resp.data.results.map((r) => [String(r.id), r]));
         for (const b of batch) {
@@ -2845,7 +2856,7 @@
 
   function scanRoot(root) {
     if (!settings.enabled || !root) return;
-    // First run instant keyword filtering on tweets so matched posts blur immediately and skip AI inference.
+    // First run instant keyword filtering on tweets so matched posts blur immediately and skip visual detection.
     if (root instanceof Element) {
       const parentArticle = root.closest('article, [data-testid="tweet"]');
       if (parentArticle) evaluateTweetKeywords(parentArticle);
@@ -2957,6 +2968,7 @@
     if (phase === "idle" || phase === "error") {
       if (dlToastEl && dlToastEl.parentElement) dlToastEl.remove();
       dlToastEl = null;
+      dlToastShown = false;
       return;
     }
     if (phase === "ready") {
@@ -2974,6 +2986,9 @@
           dlToastEl = null;
           dlToastShown = false;
         }, 2200);
+      } else {
+        dlToastEl = null;
+        dlToastShown = false;
       }
       return;
     }
@@ -3019,10 +3034,33 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  function reconcileDownloadToastFromEngine(engine) {
+    if (!engine) return;
+    if (engine.downloadProgress) {
+      renderDownloadToast(engine.downloadProgress);
+      return;
+    }
+    const status = engine.status;
+    if (
+      status === (DG.ENGINE_STATUS && DG.ENGINE_STATUS.BROWSER_MODE) ||
+      status === (DG.ENGINE_STATUS && DG.ENGINE_STATUS.LOCAL_SERVER)
+    ) {
+      renderDownloadToast({
+        phase: "ready",
+        modelId: engine.activeModel || null,
+        percent: 100,
+      });
+    } else if (status === SERVER_OFF_STATUS) {
+      renderDownloadToast({ phase: "error" });
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === "DOWNLOAD_PROGRESS" && msg.progress) {
       renderDownloadToast(msg.progress);
+      sendResponse({ ok: true });
     }
+    return false;
   });
 
   const pendingAddedNodes = new Set();
@@ -3106,6 +3144,7 @@
         calibrationVersion: settings.calibrationVersion,
         threshold: settings.threshold,
         preset: settings.preset,
+        useCompanionApp: settings.useCompanionApp,
         browserModelPreference: settings.browserModelPreference,
         modelThresholds: settings.modelThresholds,
         modelPresets: settings.modelPresets,
@@ -3123,9 +3162,7 @@
       void chrome.runtime.lastError;
       if (resp && resp.ok && resp.engine) {
         updateActiveBackendFromEngine(resp.engine);
-        if (resp.engine.downloadProgress) {
-          renderDownloadToast(resp.engine.downloadProgress);
-        }
+        reconcileDownloadToastFromEngine(resp.engine);
         if (resp.engine.activeModel) {
           syncActiveModel(resp.engine.activeModel, true);
         }
@@ -3150,7 +3187,7 @@
       if (k === "keywordFilterEnabled" || k === "filterUsernames" || k === "useDr2CastPreset" || k === "useDr2JpPreset" || k === "customKeywords") {
         keywordChanged = true;
       }
-      if (k === "browserModelPreference") engineChanged = true;
+      if (k === "browserModelPreference" || k === "useCompanionApp") engineChanged = true;
     }
     if (trustedChanged) {
       rebuildTrustedHandleSet();
@@ -3170,6 +3207,7 @@
         void chrome.runtime.lastError;
         if (resp && resp.ok && resp.engine) {
           updateActiveBackendFromEngine(resp.engine);
+          reconcileDownloadToastFromEngine(resp.engine);
           if (resp.engine.activeModel) {
             syncActiveModel(resp.engine.activeModel, true);
           }

@@ -300,7 +300,7 @@
   color: #fda4af !important;
 }
 
-/* Tweet text blur when flagged by AI media detection or keyword filter */
+/* Tweet text blur when flagged by visual media detection or keyword filter */
 .dr2g-text-blur {
   filter: blur(7px) !important;
   user-select: none !important;

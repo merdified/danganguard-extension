@@ -1,5 +1,13 @@
 (() => {
   const MODELS = {
+    "danganguard-heavy": {
+      id: "danganguard-heavy",
+      label: "danganguard-heavy",
+      runtime: "local",
+      presets: { strict: 0.4374, balanced: 0.6189, relaxed: 0.7385 },
+      visiblePresets: ["strict", "balanced", "relaxed"],
+      defaultPreset: "balanced",
+    },
     danganguard: {
       id: "danganguard",
       label: "danganguard",
@@ -36,6 +44,8 @@
     },
   };
 
+  const DEFAULT_COMPANION_URL = "http://127.0.0.1:8765";
+  const COMPANION_HEALTH_TIMEOUT_MS = 1200;
   const MODEL_CACHE_NAME = "danganguard-models-v1";
   const MODEL_HF_REPO = "https://huggingface.co/merdified/danganguard";
   const MODEL_REMOTE_BASE_URL = `${MODEL_HF_REPO}/resolve/main/v1`;
@@ -206,12 +216,16 @@
     enabled: true,
     threshold: 0.5903,
     preset: "balanced",
+    useCompanionApp: false,
+    companionUrl: DEFAULT_COMPANION_URL,
     browserModelPreference: "auto",
     modelThresholds: {
+      "danganguard-heavy": 0.6189,
       danganguard: 0.5903,
       "danganguard-cpu": 0.6041,
     },
     modelPresets: {
+      "danganguard-heavy": "balanced",
       danganguard: "balanced",
       "danganguard-cpu": "balanced",
     },
@@ -233,6 +247,7 @@
   };
 
   const ENGINE_STATUS = {
+    LOCAL_SERVER: "LOCAL_SERVER",
     BROWSER_MODE: "BROWSER_MODE",
     DOWNLOADING: "DOWNLOADING",
     SERVER_OFF: "SERVER_OFF",
@@ -370,6 +385,24 @@
       base.includeProfileIcons = false;
       prefMigrated = true;
     }
+    if (typeof base.useCompanionApp !== "boolean") {
+      base.useCompanionApp = false;
+      prefMigrated = true;
+    }
+    if (base.modelThresholds && typeof base.modelThresholds["danganguard-heavy"] !== "number") {
+      base.modelThresholds = {
+        ...base.modelThresholds,
+        "danganguard-heavy": DEFAULT_SETTINGS.modelThresholds["danganguard-heavy"],
+      };
+      prefMigrated = true;
+    }
+    if (base.modelPresets && !base.modelPresets["danganguard-heavy"]) {
+      base.modelPresets = {
+        ...base.modelPresets,
+        "danganguard-heavy": base.preset || "balanced",
+      };
+      prefMigrated = true;
+    }
     const hasValidThresholds =
       base.modelThresholds &&
       typeof base.modelThresholds.danganguard === "number" &&
@@ -389,6 +422,8 @@
   }
 
   globalThis.DG_CONFIG = {
+    DEFAULT_COMPANION_URL,
+    COMPANION_HEALTH_TIMEOUT_MS,
     MODEL_CACHE_NAME,
     MODEL_HF_REPO,
     MODEL_REMOTE_BASE_URL,

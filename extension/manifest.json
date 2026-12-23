@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "danganguard",
   "version": "1.0.0",
-  "description": "Local AI spoiler blocker for X.com (Danganronpa 2x2) running privately in your browser.",
+  "description": "On-device visual & keyword spoiler blocker for Danganronpa 2x2 on X.com. 100% local, zero generative AI.",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",
@@ -25,6 +25,10 @@
     "https://*.hf.co/*",
     "https://api.github.com/*",
     "https://danganguard-reports.danganguard.workers.dev/*"
+  ],
+  "optional_host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "background": {
     "service_worker": "background.js"

@@ -498,7 +498,7 @@ function maybeShowOneTimeDonateModal() {
       const modal = el("donateModal");
       const textEl = el("donateModalText");
       if (textEl) {
-        textEl.textContent = `danganguard has hidden ${total} spoilers for you so far. If it's been helpful, consider buying me a coffee!`;
+        textEl.textContent = `danganguard has hidden ${total} spoilers for you so far. Free forever — if it saved your playthrough, consider buying me a coffee! Supporters help fund better models and get access to the upcoming experimental Desktop Companion App.`;
       }
       if (modal && typeof modal.showModal === "function" && !modal.open) {
         modal.showModal();
@@ -517,6 +517,8 @@ function applySettingsToUi(s) {
     const input = el(id);
     if (input) input.checked = !!currentSettings[id];
   }
+  const companionToggle = el("useCompanionApp");
+  if (companionToggle) companionToggle.checked = !!currentSettings.useCompanionApp;
   el("badgeVerbosity").value =
     currentSettings.badgeVerbosity === "detailed" ? "detailed" : "simple";
   syncThresholdUI();
@@ -533,6 +535,7 @@ function loadSettings() {
         calibrationVersion: settings.calibrationVersion,
         threshold: settings.threshold,
         preset: settings.preset,
+        useCompanionApp: settings.useCompanionApp,
         browserModelPreference: settings.browserModelPreference,
         modelThresholds: settings.modelThresholds,
         modelPresets: settings.modelPresets,
@@ -558,7 +561,10 @@ function bindToggle(id) {
   });
 }
 
+let engineStatusReqSeq = 0;
+
 function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
+  const reqId = ++engineStatusReqSeq;
   const modeEl = el("engineMode");
   if (modeEl && forceReinit) {
     modeEl.textContent = "Loading…";
@@ -567,6 +573,7 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
   chrome.runtime.sendMessage(
     { type: "GET_ENGINE_STATUS", force, forceReinit },
     (resp) => {
+      if (reqId !== engineStatusReqSeq) return;
       const modelEl = el("engineModel");
       const bannerEl = el("offlineBanner");
       const offlineTextEl = el("offlineText");
@@ -599,6 +606,30 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
         return;
       }
 
+      if (engine.status === ENGINE_STATUS.LOCAL_SERVER) {
+        const activeId = engine.activeModel || "danganguard-heavy";
+        modeEl.textContent = `Companion · ${activeId}`;
+        modelEl.textContent = getModelSpec(activeId).label || activeId;
+        bannerEl.classList.add("hidden");
+        const d = engine.health;
+        if (d) {
+          const st = d.stats || {};
+          const frameLine =
+            (st.frames ?? 0) > 0
+              ? `\nFrames checked: ${st.frames}  Average: ${st.avg_frame_ms ?? 0} ms/frame`
+              : "";
+          statsEl.textContent =
+            `Model: ${getModelSpec(activeId).label || activeId} (Desktop Companion App)\n` +
+            `Device: ${d.device || "unknown"}\n` +
+            `Images checked: ${st.images ?? 0}  From cache: ${st.cached ?? 0}\n` +
+            `Hidden: ${st.blocked ?? 0}  Errors: ${st.errors ?? 0}` +
+            frameLine;
+        } else {
+          statsEl.textContent = "Connected to Desktop Companion App.";
+        }
+        return;
+      }
+
       if (engine.status === ENGINE_STATUS.BROWSER_MODE) {
         const runtime = engine.browserRuntime || "wasm";
         const runtimeLabel = runtime === "webgpu" ? "GPU" : runtime === "wasm" ? "CPU" : runtime;
@@ -613,13 +644,18 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
             : "";
         const activeLabel = getModelSpec(activeModelId).label || activeModelId;
         modelEl.textContent = activeLabel;
+        const companionLine =
+          engine.companionEnabled && !engine.companionOnline
+            ? "\nCompanion app: not detected on 127.0.0.1:8765 (using browser model)"
+            : "";
         statsEl.textContent =
           `Model: ${activeLabel}  Runtime: ${runtime}\n` +
           `Cross-origin isolated: ${String(!!engine.crossOriginIsolated)}  WASM threads: ${engine.wasmThreads ?? 1}\n` +
           `Startup probe: ${probeTxt}\n` +
           `Images checked: ${st.images ?? 0}  From cache: ${st.cached ?? 0}\n` +
           `Hidden: ${st.blocked ?? 0}  Errors: ${st.errors ?? 0}` +
-          frameLine;
+          frameLine +
+          companionLine;
         return;
       }
 
@@ -663,6 +699,43 @@ for (const id of TOGGLE_IDS) {
   bindToggle(id);
 }
 
+const companionToggleEl = el("useCompanionApp");
+if (companionToggleEl) {
+  companionToggleEl.addEventListener("change", () => {
+    const origins = ["http://127.0.0.1/*", "http://localhost/*"];
+    if (companionToggleEl.checked) {
+      if (chrome.permissions && typeof chrome.permissions.request === "function") {
+        chrome.permissions.request({ origins }, (granted) => {
+          if (chrome.runtime.lastError || !granted) {
+            companionToggleEl.checked = false;
+            currentSettings.useCompanionApp = false;
+            return;
+          }
+          currentSettings.useCompanionApp = true;
+          chrome.storage.local.set({ useCompanionApp: true }, () => {
+            refreshEngineStatus({ force: true, forceReinit: false });
+          });
+        });
+      } else {
+        companionToggleEl.checked = false;
+        currentSettings.useCompanionApp = false;
+      }
+    } else {
+      currentSettings.useCompanionApp = false;
+      chrome.storage.local.set({ useCompanionApp: false }, () => {
+        if (chrome.permissions && typeof chrome.permissions.remove === "function") {
+          chrome.permissions.remove({ origins }, () => {
+            void chrome.runtime.lastError;
+            refreshEngineStatus({ force: true, forceReinit: false });
+          });
+        } else {
+          refreshEngineStatus({ force: true, forceReinit: false });
+        }
+      });
+    }
+  });
+}
+
 el("badgeVerbosity").addEventListener("change", () => {
   const value = el("badgeVerbosity").value === "detailed" ? "detailed" : "simple";
   currentSettings.badgeVerbosity = value;
@@ -688,6 +761,7 @@ el("resetAdvanced").addEventListener("click", () => {
   const modelThresholds = { ...defaults.modelThresholds };
   const modelPresets = { ...defaults.modelPresets };
   const patch = {
+    useCompanionApp: false,
     showPresetThresholds: defaults.showPresetThresholds,
     showBadges: defaults.showBadges,
     badgeVerbosity: defaults.badgeVerbosity,
@@ -702,6 +776,12 @@ el("resetAdvanced").addEventListener("click", () => {
   Object.assign(currentSettings, patch);
   for (const id of ["showPresetThresholds", "showBadges", "includeVideoThumbs", "includeCardImages", "includeProfileIcons"]) {
     el(id).checked = !!defaults[id];
+  }
+  if (el("useCompanionApp")) el("useCompanionApp").checked = false;
+  if (chrome.permissions && typeof chrome.permissions.remove === "function") {
+    chrome.permissions.remove({ origins: ["http://127.0.0.1/*", "http://localhost/*"] }, () => {
+      void chrome.runtime.lastError;
+    });
   }
   el("badgeVerbosity").value =
     defaults.badgeVerbosity === "detailed" ? "detailed" : "simple";

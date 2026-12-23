@@ -29,6 +29,7 @@ body:
         - Automatic (WebGPU or CPU)
         - danganguard (WebGPU / GPU)
         - danganguard-cpu (WASM / CPU)
+        - Desktop Companion App (Experimental)
         - Not sure
     validations:
       required: true

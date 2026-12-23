@@ -1,14 +1,19 @@
 importScripts("config.js");
 
 const {
+  DEFAULT_COMPANION_URL,
+  COMPANION_HEALTH_TIMEOUT_MS,
   UPDATE_CHECK_URL,
   UPDATE_CHECK_TTL_MS,
   REPORT_API_URL,
   ENGINE_STATUS,
   DEFAULT_SETTINGS,
+  getEffectiveThreshold,
   compareSemver,
   migrateSettings,
 } = globalThis.DG_CONFIG;
+const PROBE_CACHE_TTL_MS = 2000;
+const COMPANION_CLASSIFY_TIMEOUT_MS = 15000;
 const UPDATE_TIMEOUT_MS = 5000;
 const OFFSCREEN_PATH = "offscreen.html";
 const REPORTS_STORAGE_KEY = "dr2g_reports";
@@ -18,6 +23,8 @@ const UPDATE_STORAGE_KEY = "dr2g_update_state";
 const BLOCKED_STATS_KEY = "dr2g_blocked_stats";
 const BLOCKED_RECENT_KEYS_MAX = 200;
 
+let cachedProbe = null;
+let cachedProbeAt = 0;
 let creatingOffscreen = null;
 let blockedStatsChain = Promise.resolve();
 let latestDownloadProgress = null;
@@ -35,7 +42,8 @@ function broadcastDownloadProgress(progress) {
   for (const tabId of Array.from(xTabIds)) {
     try {
       chrome.tabs.sendMessage(tabId, { type: "DOWNLOAD_PROGRESS", progress }, () => {
-        if (chrome.runtime.lastError) {
+        const err = chrome.runtime.lastError;
+        if (err && !/message port closed/i.test(String(err.message || ""))) {
           xTabIds.delete(tabId);
         }
       });
@@ -53,6 +61,7 @@ async function getSettings() {
       calibrationVersion: settings.calibrationVersion,
       threshold: settings.threshold,
       preset: settings.preset,
+      useCompanionApp: settings.useCompanionApp,
       browserModelPreference: settings.browserModelPreference,
       modelThresholds: settings.modelThresholds,
       modelPresets: settings.modelPresets,
@@ -63,6 +72,45 @@ async function getSettings() {
     });
   }
   return settings;
+}
+
+async function hasCompanionPermission() {
+  if (!chrome.permissions || typeof chrome.permissions.contains !== "function") {
+    return false;
+  }
+  try {
+    return await chrome.permissions.contains({ origins: ["http://127.0.0.1/*"] });
+  } catch (_) {
+    return false;
+  }
+}
+
+async function probeCompanionApp(companionUrl, force = false) {
+  const now = Date.now();
+  if (!force && cachedProbe && now - cachedProbeAt < PROBE_CACHE_TTL_MS) {
+    return cachedProbe;
+  }
+  const base = (typeof companionUrl === "string" && companionUrl.trim()
+    ? companionUrl.trim()
+    : DEFAULT_COMPANION_URL
+  ).replace(/\/+$/, "");
+  try {
+    const res = await fetchWithTimeout(
+      `${base}/health`,
+      { method: "GET" },
+      COMPANION_HEALTH_TIMEOUT_MS
+    );
+    if (!res.ok) {
+      cachedProbe = { online: false, health: null, error: `HTTP ${res.status}` };
+    } else {
+      const data = await res.json();
+      cachedProbe = { online: true, health: data, error: null };
+    }
+  } catch (err) {
+    cachedProbe = { online: false, health: null, error: String(err) };
+  }
+  cachedProbeAt = Date.now();
+  return cachedProbe;
 }
 
 async function fetchWithTimeout(url, options, timeoutMs) {
@@ -175,9 +223,33 @@ function isDownloadingPhase(downloadProgress) {
 }
 
 async function resolveEngineStatus({
+  force = false,
   forceReinit = false,
   initBrowser = true,
 } = {}) {
+  const settings = await getSettings();
+  const companionEnabled = !!settings.useCompanionApp;
+  let companionPermitted = false;
+  if (companionEnabled) {
+    companionPermitted = await hasCompanionPermission();
+    if (companionPermitted) {
+      const probe = await probeCompanionApp(settings.companionUrl, force);
+      if (probe.online) {
+        return {
+          status: ENGINE_STATUS.LOCAL_SERVER,
+          activeModel: "danganguard-heavy",
+          browserRuntime: "local",
+          localOnline: true,
+          companionEnabled: true,
+          companionOnline: true,
+          health: probe.health,
+          browserReady: false,
+          error: null,
+        };
+      }
+    }
+  }
+
   try {
     const st = await getBrowserEngineStatus({ init: initBrowser, forceReinit });
     if (st && st.ready) {
@@ -190,6 +262,8 @@ async function resolveEngineStatus({
         wasmThreads: st.wasmThreads ?? 1,
         browserStats: st.stats,
         downloadProgress: st.downloadProgress || null,
+        companionEnabled,
+        companionOnline: false,
         browserReady: true,
         error: null,
       };
@@ -201,6 +275,8 @@ async function resolveEngineStatus({
       crossOriginIsolated: !!(st && st.crossOriginIsolated),
       wasmThreads: (st && st.wasmThreads) ?? 1,
       downloadProgress: (st && st.downloadProgress) || null,
+      companionEnabled,
+      companionOnline: false,
       browserReady: false,
       error: downloading ? null : (st && st.error) || "Browser model failed to initialize",
     };
@@ -208,6 +284,8 @@ async function resolveEngineStatus({
     return {
       status: ENGINE_STATUS.SERVER_OFF,
       activeModel: "danganguard",
+      companionEnabled,
+      companionOnline: false,
       browserReady: false,
       error: String(err),
     };
@@ -346,7 +424,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type || msg.target === "offscreen") return false;
 
   if (sender && sender.tab && typeof sender.tab.id === "number") {
-    xTabIds.add(sender.tab.id);
+    const tabUrl = sender.url || (sender.tab && sender.tab.url) || "";
+    if (!tabUrl.startsWith("chrome-extension://")) {
+      xTabIds.add(sender.tab.id);
+    }
   }
 
   if (msg.type === "OFFSCREEN_PROGRESS" && msg.progress) {
@@ -406,6 +487,46 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const items = msg.items || [];
 
     (async () => {
+      const settings = await getSettings();
+      if (settings.useCompanionApp && (await hasCompanionPermission())) {
+        const base = (typeof settings.companionUrl === "string" && settings.companionUrl.trim()
+          ? settings.companionUrl.trim()
+          : DEFAULT_COMPANION_URL
+        ).replace(/\/+$/, "");
+        const localThreshold = getEffectiveThreshold(settings, "danganguard-heavy");
+        try {
+          const res = await fetchWithTimeout(
+            `${base}/classify`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ items, threshold: localThreshold }),
+            },
+            COMPANION_CLASSIFY_TIMEOUT_MS
+          );
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          cachedProbe = {
+            online: true,
+            health: cachedProbe ? cachedProbe.health : null,
+            error: null,
+          };
+          cachedProbeAt = Date.now();
+          updateActionBadge(ENGINE_STATUS.LOCAL_SERVER);
+          sendResponse({
+            ok: true,
+            data,
+            engineStatus: ENGINE_STATUS.LOCAL_SERVER,
+            activeModel: "danganguard-heavy",
+            runtime: "local",
+          });
+          return;
+        } catch (err) {
+          cachedProbe = { online: false, health: null, error: String(err) };
+          cachedProbeAt = Date.now();
+        }
+      }
+
       try {
         const data = await classifyWithBrowserEngine(items);
         updateActionBadge(ENGINE_STATUS.BROWSER_MODE);
