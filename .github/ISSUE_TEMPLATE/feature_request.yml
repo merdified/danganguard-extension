@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement, keyword addition, or new feature for danganguard
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to see?
+      description: Describe the feature or improvement clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why would this help?
+      description: What problem does it solve when browsing X.com spoiler-free?
+    validations:
+      required: false

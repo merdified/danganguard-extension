@@ -9,16 +9,16 @@
     <div class="flex flex-col gap-3">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <img src="icons/icon32.png" alt="" width="20" height="20" class="rounded shrink-0" />
-          <span class="text-sm font-bold tracking-tight truncate">danganguard</span>
+          <img src="icons/icon32.png" alt="" width="20" height="20" class="w-5 h-5 rounded shrink-0" />
+          <span class="text-sm font-bold tracking-tight leading-snug shrink-0 whitespace-nowrap">danganguard</span>
           <button
             id="extVersion"
             type="button"
-            class="badge badge-xs badge-ghost font-mono cursor-pointer hover:badge-primary transition-colors"
+            class="badge badge-sm badge-ghost font-mono tabular-nums leading-none cursor-pointer hover:badge-primary transition-colors"
             title="View changelog"
           >v1.0.0</button>
         </div>
-        <span id="engineMode" class="badge badge-sm badge-ghost shrink-0">Detecting…</span>
+        <span id="engineMode" class="badge badge-sm badge-ghost leading-none shrink-0">Detecting…</span>
         <span id="engineModel" class="sr-only">Detecting…</span>
       </div>
 
@@ -96,19 +96,27 @@
                 <span class="text-sm font-semibold leading-snug">Instant keyword filter</span>
                 <span class="text-xs text-base-content/55">Immediately blurs matching posts (text + media)</span>
               </span>
-              <input type="checkbox" id="keywordFilterEnabled" class="toggle toggle-primary mt-0.5" />
+              <input type="checkbox" id="keywordFilterEnabled" class="toggle mt-0.5" />
+            </label>
+
+            <label class="flex items-start justify-between gap-3 cursor-pointer">
+              <span class="flex flex-col gap-0.5">
+                <span class="text-sm leading-snug">Match author names &amp; @usernames</span>
+                <span class="text-xs text-base-content/55">Also blurs matching users across posts, profiles, search, and Who to follow</span>
+              </span>
+              <input type="checkbox" id="filterUsernames" class="toggle mt-0.5" />
             </label>
 
             <div class="flex flex-col gap-2 border-t border-base-300 pt-3">
               <label class="flex items-start justify-between gap-3 cursor-pointer">
                 <span class="flex flex-col gap-0.5">
-                  <span class="flex items-center gap-1.5 text-sm leading-snug">
+                  <span class="flex items-center gap-2 text-sm leading-snug">
                     <span>DR2 &amp; 2x2 cast preset</span>
-                    <span id="dr2PresetCount" class="badge badge-xs badge-ghost font-mono">0</span>
+                    <span id="dr2PresetCount" class="badge badge-sm badge-ghost font-mono tabular-nums leading-none">0</span>
                   </span>
                   <span class="text-xs text-base-content/55">All 16 DR2 students, Sakutaro Higashi &amp; game terms</span>
                 </span>
-                <input type="checkbox" id="useDr2CastPreset" class="toggle toggle-sm mt-0.5" />
+                <input type="checkbox" id="useDr2CastPreset" class="toggle mt-0.5" />
               </label>
 
               <details class="collapse collapse-arrow rounded-box border border-base-300 bg-base-200/40">
@@ -120,9 +128,29 @@
             </div>
 
             <div class="flex flex-col gap-2 border-t border-base-300 pt-3">
+              <label class="flex items-start justify-between gap-3 cursor-pointer">
+                <span class="flex flex-col gap-0.5">
+                  <span class="flex items-center gap-2 text-sm leading-snug">
+                    <span>Japanese &amp; hashtags preset</span>
+                    <span id="dr2JpPresetCount" class="badge badge-sm badge-ghost font-mono tabular-nums leading-none">0</span>
+                  </span>
+                  <span class="text-xs text-base-content/55">JP cast names, series terms &amp; common hashtags</span>
+                </span>
+                <input type="checkbox" id="useDr2JpPreset" class="toggle mt-0.5" />
+              </label>
+
+              <details class="collapse collapse-arrow rounded-box border border-base-300 bg-base-200/40">
+                <summary class="collapse-title min-h-0 px-3 py-2 text-xs text-base-content/75">View Japanese &amp; hashtag terms</summary>
+                <div class="collapse-content px-3 pb-2.5">
+                  <div id="dr2JpPresetList" class="flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-1"></div>
+                </div>
+              </details>
+            </div>
+
+            <div class="flex flex-col gap-2 border-t border-base-300 pt-3">
               <div class="flex items-center gap-2">
-                <h2 class="text-sm font-semibold">Custom keywords</h2>
-                <span id="customKeywordSummary" class="badge badge-sm badge-ghost">0</span>
+                <h2 class="text-sm font-semibold leading-snug">Custom keywords</h2>
+                <span id="customKeywordSummary" class="badge badge-sm badge-ghost font-mono tabular-nums leading-none">0</span>
               </div>
               <div class="join w-full">
                 <input
@@ -144,8 +172,8 @@
           <div class="flex flex-col gap-3">
             <div class="flex flex-col gap-1">
               <div class="flex items-center gap-2">
-                <h2 class="text-sm font-semibold">Trusted accounts</h2>
-                <span id="trustedSummary" class="badge badge-sm badge-ghost">0</span>
+                <h2 class="text-sm font-semibold leading-snug">Trusted accounts</h2>
+                <span id="trustedSummary" class="badge badge-sm badge-ghost font-mono tabular-nums leading-none">0</span>
               </div>
               <p class="text-xs leading-relaxed text-base-content/55">Posts and media from these accounts are never hidden.</p>
             </div>
@@ -161,16 +189,6 @@
         <div class="tab-content bg-base-100 border-base-300 p-4">
           <div class="flex flex-col gap-4">
             <div class="flex flex-col gap-3">
-              <div class="flex flex-col gap-1.5">
-                <label for="localServerSelect" class="text-sm leading-snug">Local server (danganguard-heavy)</label>
-                <select id="localServerSelect" aria-describedby="localServerHint" class="select select-sm w-full">
-                  <option value="browser">Off (browser only)</option>
-                  <option value="auto">Auto (use if running)</option>
-                  <option value="local">Local server only</option>
-                </select>
-                <p id="localServerHint" class="text-xs text-base-content/55">Optional local CUDA server at 127.0.0.1:8765 for highest accuracy.</p>
-              </div>
-
               <div class="flex flex-col gap-1.5">
                 <label for="threshold" class="text-sm leading-snug">Custom threshold</label>
                 <input type="number" id="threshold" inputmode="decimal" min="0" max="1" step="0.0001" value="0.5903" aria-describedby="thresholdHint" class="input input-sm w-full font-mono tabular-nums" />
@@ -206,7 +224,7 @@
                 <label class="flex items-start justify-between gap-3 cursor-pointer">
                   <span class="flex flex-col gap-0.5">
                     <span class="text-sm leading-snug">Check video and GIF thumbnails</span>
-                    <span class="text-xs text-base-content/55">Also checks video and GIF previews</span>
+                    <span class="text-xs text-base-content/55">Screens video/GIF preview images (turning off both this and multi-frame skips AI checks on videos/GIFs)</span>
                   </span>
                   <input type="checkbox" id="includeVideoThumbs" class="toggle mt-0.5" />
                 </label>
@@ -217,18 +235,16 @@
                   </span>
                   <input type="checkbox" id="includeCardImages" class="toggle mt-0.5" />
                 </label>
+                <label class="flex items-start justify-between gap-3 cursor-pointer">
+                  <span class="flex flex-col gap-0.5">
+                    <span class="text-sm leading-snug">Check profile icons (avatars)</span>
+                    <span class="text-xs text-base-content/55">Also AI-checks user profile pictures (cached locally, off by default)</span>
+                  </span>
+                  <input type="checkbox" id="includeProfileIcons" class="toggle mt-0.5" />
+                </label>
               </div>
 
               <button id="resetAdvanced" type="button" class="btn btn-ghost btn-sm self-start">Reset advanced settings</button>
-            </div>
-
-            <div class="flex flex-col gap-2 border-t border-base-300 pt-4">
-              <span class="text-sm leading-snug">Reports</span>
-              <div class="flex flex-wrap gap-2">
-                <button id="exportReports" type="button" class="btn btn-sm" disabled>Export reports (0)</button>
-                <button id="clearReports" type="button" class="btn btn-ghost btn-sm text-error" disabled>Clear reports</button>
-              </div>
-              <p class="text-xs text-base-content/55">Saved locally. Export JSONL to attach to a GitHub issue.</p>
             </div>
 
             <details class="collapse collapse-plus rounded-box border border-base-300 bg-base-200/40">
@@ -242,7 +258,7 @@
       </div>
 
       <footer class="flex items-center justify-between gap-2 pt-2 border-t border-base-300">
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1 -ml-2">
           <button id="openUpdateBtn" type="button" class="btn btn-ghost btn-xs font-normal text-base-content/75">
             <span id="updateDot" class="status status-info hidden"></span>
             <span>Update</span>
@@ -250,6 +266,13 @@
           <button id="openChangelogBtn" type="button" class="btn btn-ghost btn-xs font-normal text-base-content/75">
             Changelog
           </button>
+          <a
+            id="reportBugLink"
+            href="https://github.com/merdified/danganguard-extension/issues/new/choose"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-ghost btn-xs font-normal text-base-content/75"
+          >Report a bug</a>
         </div>
         <a
           id="donateLink"
@@ -332,7 +355,7 @@
     </dialog>
 
 
-    <!-- One-Time Donate Modal (triggers once after 5 blocked spoilers) -->
+    <!-- One-Time Donate Modal (triggers once after 10 blocked spoilers) -->
     <dialog id="donateModal" class="modal">
       <div class="modal-box max-w-[330px] p-4 border border-primary/40 bg-base-100">
         <div class="flex items-center gap-2 pb-2">
@@ -345,9 +368,8 @@
         </div>
         <h3 class="text-sm font-bold leading-snug">Enjoying a spoiler-free feed?</h3>
         <p id="donateModalText" class="py-2 text-xs leading-relaxed text-base-content/75">
-          danganguard has shielded you from 5+ spoilers so far — 100% locally and for free. If it's been helpful, consider buying me a coffee!
+          danganguard has hidden 10+ spoilers for you so far. If it's been helpful, consider buying me a coffee!
         </p>
-        <p class="text-[11px] text-base-content/50">This message will only appear once.</p>
         <div class="modal-action mt-3 flex items-center justify-end gap-2">
           <button id="donateLaterBtn" type="button" class="btn btn-xs btn-ghost">Maybe later</button>
           <a

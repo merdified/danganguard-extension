@@ -14,7 +14,136 @@
   }
 
   const MAX_CACHE_ENTRIES = 1500;
+  const PERSISTENT_CACHE_LIMIT = 2000;
+  const SCORE_DB_NAME = "danganguard-score-cache";
+  const SCORE_DB_VERSION = 1;
   const scoreCache = new Map();
+  let scoreDbPromise = null;
+  let pendingScoreWrites = new Map();
+  let flushScoreTimer = null;
+
+  function openScoreDb() {
+    if (scoreDbPromise) return scoreDbPromise;
+    scoreDbPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("IndexedDB unavailable"));
+        return;
+      }
+      const req = indexedDB.open(SCORE_DB_NAME, SCORE_DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("meta")) {
+          db.createObjectStore("meta", { keyPath: "modelId" });
+        }
+        if (!db.objectStoreNames.contains("scores")) {
+          const store = db.createObjectStore("scores", { keyPath: "key" });
+          store.createIndex("by_model", "modelId", { unique: false });
+          store.createIndex("by_ts", "ts", { unique: false });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+    }).catch(() => null);
+    return scoreDbPromise;
+  }
+
+  async function syncPersistentCacheForModel(spec) {
+    if (!spec || !spec.id) return;
+    const db = await openScoreDb();
+    if (!db) return;
+    try {
+      const meta = await new Promise((resolve) => {
+        const tx = db.transaction("meta", "readonly");
+        const req = tx.objectStore("meta").get(spec.id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+
+      const expectedSha = String(spec.sha256 || "");
+      if (!meta || meta.sha256 !== expectedSha) {
+        // Model changed or first run — invalidate cached scores for this model tier.
+        await new Promise((resolve) => {
+          const tx = db.transaction(["scores", "meta"], "readwrite");
+          const scoresStore = tx.objectStore("scores");
+          const idx = scoresStore.index("by_model");
+          const cursorReq = idx.openCursor(IDBKeyRange.only(spec.id));
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (cursor) {
+              cursor.delete();
+              cursor.continue();
+            }
+          };
+          tx.objectStore("meta").put({ modelId: spec.id, sha256: expectedSha, updatedAt: Date.now() });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+        return;
+      }
+
+      const rows = await new Promise((resolve) => {
+        const tx = db.transaction("scores", "readonly");
+        const idx = tx.objectStore("scores").index("by_model");
+        const req = idx.getAll(IDBKeyRange.only(spec.id));
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => resolve([]);
+      });
+      rows.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+      const slice = rows.length > MAX_CACHE_ENTRIES ? rows.slice(rows.length - MAX_CACHE_ENTRIES) : rows;
+      for (const row of slice) {
+        if (row && typeof row.key === "string" && typeof row.score === "number") {
+          scoreCache.set(row.key, row.score);
+        }
+      }
+    } catch (_) {
+      // Non-fatal: continue with in-memory cache only.
+    }
+  }
+
+  function scheduleScorePersistFlush() {
+    if (flushScoreTimer) return;
+    flushScoreTimer = setTimeout(async () => {
+      flushScoreTimer = null;
+      if (pendingScoreWrites.size === 0) return;
+      const entries = Array.from(pendingScoreWrites.values());
+      pendingScoreWrites.clear();
+      const db = await openScoreDb();
+      if (!db) return;
+      try {
+        await new Promise((resolve) => {
+          const tx = db.transaction("scores", "readwrite");
+          const store = tx.objectStore("scores");
+          for (const entry of entries) {
+            store.put(entry);
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+        const modelIds = new Set(entries.map((e) => e.modelId));
+        for (const modelId of modelIds) {
+          await new Promise((resolve) => {
+            const tx = db.transaction("scores", "readwrite");
+            const store = tx.objectStore("scores");
+            const req = store.index("by_model").getAll(IDBKeyRange.only(modelId));
+            req.onsuccess = () => {
+              const all = Array.isArray(req.result) ? req.result : [];
+              if (all.length > PERSISTENT_CACHE_LIMIT) {
+                all.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+                const dropCount = all.length - PERSISTENT_CACHE_LIMIT;
+                for (let i = 0; i < dropCount; i++) {
+                  store.delete(all[i].key);
+                }
+              }
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+          });
+        }
+      } catch (_) {
+        // Non-fatal persistence failure.
+      }
+    }, 400);
+  }
 
   let activeSession = null;
   let activeModelId = null;
@@ -142,6 +271,15 @@
       if (oldest !== undefined) scoreCache.delete(oldest);
     }
     scoreCache.set(key, val);
+    if (activeModelId) {
+      pendingScoreWrites.set(key, {
+        key,
+        modelId: activeModelId,
+        score: val,
+        ts: Date.now(),
+      });
+      scheduleScorePersistFlush();
+    }
   }
 
   function resetStats() {
@@ -478,6 +616,7 @@
       activeRuntime = chosen.runtime;
       probeMs = chosen.probeMs;
       initError = null;
+      await syncPersistentCacheForModel(DG.getModelSpec(activeModelId));
       updateProgress(
         { phase: "ready", modelId: activeModelId, receivedBytes: 0, totalBytes: 0, percent: 100 },
         true
@@ -530,9 +669,10 @@
     if (item.url) {
       const origUrl = String(item.url).trim();
       const fastUrl = optimizeTwimgUrl(origUrl);
-      let res = await fetch(fastUrl);
+      const fetchOpts = { credentials: "omit", cache: "force-cache" };
+      let res = await fetch(fastUrl, fetchOpts);
       if (!res.ok && fastUrl !== origUrl) {
-        res = await fetch(origUrl);
+        res = await fetch(origUrl, fetchOpts);
       }
       if (!res.ok) throw new Error(`fetch HTTP ${res.status}`);
       const blob = await res.blob();

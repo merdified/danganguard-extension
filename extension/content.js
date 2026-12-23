@@ -6,16 +6,17 @@
         enabled: true,
         threshold: 0.5903,
         preset: "balanced",
-        enginePreference: "browser",
         browserModelPreference: "auto",
         trustedHandles: [],
         showBadges: false,
         badgeVerbosity: "simple",
-        hideWhileScanning: false,
+        hideWhileScanning: true,
         includeVideoThumbs: true,
-        multiFrameVideo: false,
+        multiFrameVideo: true,
         includeCardImages: true,
-        serverUrl: "http://127.0.0.1:8765",
+        useDr2JpPreset: true,
+        filterUsernames: true,
+        includeProfileIcons: false,
       };
   const SERVER_OFF_STATUS = (DG.ENGINE_STATUS && DG.ENGINE_STATUS.SERVER_OFF) || "SERVER_OFF";
   const REPORT_STORAGE_KEY = "dr2g_reports";
@@ -93,10 +94,32 @@
   let activeBackend = "unknown";
   let trustedHandleSet = new Set();
   let activeKeywordRegex = null;
+  let activeCjkKeywordRegex = null;
+  let activeHandleKeywordRegex = null;
   const keywordTracked = new WeakMap();
   const keywordTrackedEls = new Set();
+  const sidebarKeywordTracked = new WeakMap();
+  const sidebarKeywordEls = new Set();
   const textBlurRevealedScopes = new WeakSet();
   const sessionCountedSpoilers = new Set();
+  const SIDEBAR_ITEM_SELECTOR = [
+    'div[role="link"][data-href^="/i/trending/"]',
+    'div[role="link"][data-href^="/search"]',
+    'aside a[href^="/i/trending/"]:not([aria-hidden="true"])',
+    '[data-testid="trend"]',
+    'aside [data-who-to-follow] div[role="link"][data-href]',
+    'div[role="link"][data-href^="/"]:has(button[aria-label^="Follow @"])',
+    'div[role="link"][data-href^="/"]:has(button[aria-label^="Following @"])',
+    'div[role="link"][data-href^="/"]:has(button[aria-label^="Unfollow @"])',
+    '[data-testid="UserCell"]',
+    'div[role="listbox"] a[role="option"]',
+    'div[role="listitem"] > div[role="link"][data-href*="/status/"]',
+  ].join(", ");
+  const CJK_RE = /[\u3040-\u30FF\u4E00-\u9FFF]/;
+
+  function normalizeForKeywordMatch(str) {
+    return String(str || "").normalize("NFKC").replace(/×/g, "x").replace(/[’‘]/g, "'");
+  }
 
   function recordSpoilerBlocked(key) {
     if (!key || sessionCountedSpoilers.has(key)) return;
@@ -118,22 +141,82 @@
     const list = typeof DG.getActiveKeywords === "function" ? DG.getActiveKeywords(settings) : [];
     if (!list.length) {
       activeKeywordRegex = null;
+      activeCjkKeywordRegex = null;
+      activeHandleKeywordRegex = null;
       return;
     }
-    // Sort longest first so multi-word phrases match before shorter substrings.
-    const sorted = list.slice().sort((a, b) => b.length - a.length);
-    const body = sorted.map(escapeRegex).join("|");
-    try {
-      activeKeywordRegex = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])`, "iu");
-    } catch (_) {
-      activeKeywordRegex = new RegExp(`\\b(?:${body})\\b`, "i");
+    const cjk = [];
+    const hashTerms = [];
+    const plainTerms = [];
+    const handleTermsSet = new Set();
+    for (const kw of list) {
+      const n = normalizeForKeywordMatch(kw);
+      if (CJK_RE.test(n)) {
+        cjk.push(n);
+      } else if (n.startsWith("#")) {
+        hashTerms.push(n);
+      } else {
+        plainTerms.push(n);
+      }
+      const compact = n.replace(/^#/, "").replace(/[\s'’‘・\-_.]+/g, "");
+      if (compact && (CJK_RE.test(compact) || compact.length >= 4)) {
+        handleTermsSet.add(compact);
+      }
+    }
+    if (cjk.length > 0) {
+      cjk.sort((a, b) => b.length - a.length);
+      activeCjkKeywordRegex = new RegExp(`(?:${cjk.map(escapeRegex).join("|")})`, "iu");
+    } else {
+      activeCjkKeywordRegex = null;
+    }
+    const parts = [];
+    if (hashTerms.length > 0) {
+      hashTerms.sort((a, b) => b.length - a.length);
+      parts.push(`(?<![\\p{L}\\p{N}#])(?:${hashTerms.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}])`);
+    }
+    if (plainTerms.length > 0) {
+      plainTerms.sort((a, b) => b.length - a.length);
+      parts.push(`(?<![\\p{L}\\p{N}])(?:${plainTerms.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}])`);
+    }
+    if (parts.length > 0) {
+      try {
+        activeKeywordRegex = new RegExp(parts.join("|"), "iu");
+      } catch (_) {
+        activeKeywordRegex = new RegExp(`\\b(?:${plainTerms.map(escapeRegex).join("|")})\\b`, "i");
+      }
+    } else {
+      activeKeywordRegex = null;
+    }
+    const handleTerms = Array.from(handleTermsSet).sort((a, b) => b.length - a.length);
+    if (handleTerms.length > 0) {
+      activeHandleKeywordRegex = new RegExp(`(?:${handleTerms.map(escapeRegex).join("|")})`, "iu");
+    } else {
+      activeHandleKeywordRegex = null;
     }
   }
 
-  function matchKeywordInText(text) {
-    if (!activeKeywordRegex || !text) return "";
-    const m = activeKeywordRegex.exec(text);
+  function matchHandleKeyword(rawHandle) {
+    if (!activeHandleKeywordRegex || !rawHandle) return "";
+    const norm = normalizeForKeywordMatch(rawHandle)
+      .replace(/^@+/, "")
+      .replace(/[\s'’‘・\-_.]+/g, "");
+    if (!norm) return "";
+    const m = activeHandleKeywordRegex.exec(norm);
     return m ? m[0] : "";
+  }
+
+  function matchKeywordInText(text) {
+    if ((!activeKeywordRegex && !activeCjkKeywordRegex) || !text) return "";
+    const norm = normalizeForKeywordMatch(text);
+    if (activeCjkKeywordRegex) {
+      const cm = activeCjkKeywordRegex.exec(norm);
+      if (cm) return cm[0];
+    }
+    if (activeKeywordRegex) {
+      const m = activeKeywordRegex.exec(norm);
+      if (m) return m[0];
+    }
+    return "";
   }
 
   function getTweetTextNodes(scope, ignoreNestedQuote) {
@@ -153,12 +236,25 @@
     return nodes;
   }
 
+  function resolveLiveAnchor(el) {
+    if (el instanceof Element && el.isConnected) return el;
+    const st = el ? tracked.get(el) : null;
+    if (st && st.lastVideoContainer && st.lastVideoContainer.isConnected) {
+      return st.lastVideoContainer;
+    }
+    if (st && st.controls && st.controls.isConnected) {
+      return st.controls;
+    }
+    return null;
+  }
+
   function getMediaTweetScope(el) {
-    if (!(el instanceof Element)) return { scope: null, ignoreNestedQuote: false };
-    const article = el.closest('article, [data-testid="tweet"]');
-    const quoteFrame = el.closest('div[data-slot="embedded-tweet-frame"]');
+    const anchor = resolveLiveAnchor(el);
+    if (!anchor) return { scope: null, ignoreNestedQuote: false };
+    const article = anchor.closest('article, [data-testid="tweet"]');
+    const quoteFrame = anchor.closest('div[data-slot="embedded-tweet-frame"]');
     if (quoteFrame) return { scope: quoteFrame, ignoreNestedQuote: false };
-    const nestedQuote = el.closest('[role="link"][tabindex="0"]');
+    const nestedQuote = anchor.closest('[role="link"][tabindex="0"]');
     if (nestedQuote && article && article.contains(nestedQuote) && nestedQuote !== article) {
       return { scope: nestedQuote, ignoreNestedQuote: false };
     }
@@ -169,22 +265,13 @@
     if (!st || !settings.enabled || isTrustedEl(st) || st.error || !st.hasResult || st.revealed) {
       return false;
     }
+    if (st.kind === "avatar") return false;
     const thr = getActiveThreshold();
     const effectiveScore = getEffectiveVideoScore(st, thr);
-    if (effectiveScore >= thr) return true;
-    const fs = st.frameStats;
-    return !!( 
-      st.kind === "video_thumb" &&
-      settings.multiFrameVideo &&
-      st.score < thr &&
-      fs &&
-      fs.count === 0 &&
-      UNCHECKED_STATUSES.has(fs.status)
-    );
+    return effectiveScore >= thr;
   }
 
-  function syncTweetTextBlurForEl(el) {
-    const { scope, ignoreNestedQuote } = getMediaTweetScope(el);
+  function syncTweetTextBlurForScope(scope, ignoreNestedQuote) {
     if (!scope) return;
     const textNodes = getTweetTextNodes(scope, ignoreNestedQuote);
     if (!textNodes.length) return;
@@ -235,6 +322,11 @@
     }
   }
 
+  function syncTweetTextBlurForEl(el) {
+    const { scope, ignoreNestedQuote } = getMediaTweetScope(el);
+    syncTweetTextBlurForScope(scope, ignoreNestedQuote);
+  }
+
   function extractTweetFilterText(article) {
     if (!article) return "";
     const parts = [];
@@ -243,6 +335,16 @@
       if (n.closest(".dr2g-controls, .dr2g-tweet-controls")) continue;
       const txt = (n.textContent || "").trim();
       if (txt) parts.push(txt);
+    }
+    if (settings.filterUsernames !== false) {
+      const authorNodes = article.querySelectorAll('[id$="-author"], [data-testid="User-Name"]');
+      for (const n of authorNodes) {
+        if (n.closest(".dr2g-controls, .dr2g-tweet-controls")) continue;
+        const txt = (n.textContent || "").trim();
+        if (txt) parts.push(txt);
+      }
+      const handle = findHandleInScope(article, true);
+      if (handle) parts.push(`@${handle}`);
     }
     const imgs = article.querySelectorAll("img[alt]");
     for (const im of imgs) {
@@ -256,10 +358,19 @@
 
   function isInsideKeywordBlockedTweet(el) {
     if (!(el instanceof Element)) return false;
+    if (!settings.enabled || !settings.keywordFilterEnabled) return false;
+    if (el.closest(".dr2g-sidebar-keyword-blocked")) return true;
     const article = el.closest('article, [data-testid="tweet"]');
-    if (!article) return false;
-    const kst = keywordTracked.get(article);
-    return !!(kst && kst.matchedKeyword && !kst.revealed && settings.enabled && settings.keywordFilterEnabled);
+    if (article) {
+      const kst = keywordTracked.get(article);
+      if (kst && kst.matchedKeyword && !kst.revealed) return true;
+    }
+    const sideItem = el.closest(SIDEBAR_ITEM_SELECTOR);
+    if (sideItem) {
+      const sst = sidebarKeywordTracked.get(sideItem);
+      if (sst && sst.matchedKeyword && !sst.revealed) return true;
+    }
+    return false;
   }
 
   function ensureTweetControls(article, kst) {
@@ -365,7 +476,7 @@
 
   function evaluateTweetKeywords(article) {
     if (!(article instanceof Element)) return false;
-    if (!settings.enabled || !settings.keywordFilterEnabled || !activeKeywordRegex) {
+    if (!settings.enabled || !settings.keywordFilterEnabled || (!activeKeywordRegex && !activeCjkKeywordRegex)) {
       if (keywordTracked.has(article)) {
         clearKeywordBlockState(article);
         keywordTracked.delete(article);
@@ -383,7 +494,19 @@
       return false;
     }
     const text = extractTweetFilterText(article);
-    const matched = matchKeywordInText(text);
+    let matched = matchKeywordInText(text);
+    if (!matched && settings.filterUsernames !== false) {
+      matched = matchHandleKeyword(handle);
+      if (!matched) {
+        const quoteScope = article.querySelector('div[data-slot="embedded-tweet-frame"]');
+        if (quoteScope) {
+          const qHandle = findHandleInScope(quoteScope, false);
+          if (qHandle && !trustedHandleSet.has(qHandle)) {
+            matched = matchHandleKeyword(qHandle);
+          }
+        }
+      }
+    }
     if (!matched) {
       if (keywordTracked.has(article)) {
         clearKeywordBlockState(article);
@@ -428,6 +551,290 @@
         scanRoot(article);
       }
     }
+    for (const item of Array.from(sidebarKeywordEls)) {
+      if (!item.isConnected) {
+        sidebarKeywordTracked.delete(item);
+        sidebarKeywordEls.delete(item);
+        continue;
+      }
+      const sst = sidebarKeywordTracked.get(item);
+      if (sst && sst.isProfileHeader) continue;
+      evaluateSidebarKeywordItem(item);
+    }
+    evaluateProfileHeader(document.body);
+  }
+
+  function extractSidebarItemText(item) {
+    if (!item) return "";
+    const clone = item.cloneNode(true);
+    clone.querySelectorAll(".dr2g-controls, .dr2g-sidebar-controls, .dr2g-tweet-controls").forEach((n) => n.remove());
+    return (clone.textContent || "").trim();
+  }
+
+  function clearSidebarKeywordState(item) {
+    const sst = sidebarKeywordTracked.get(item);
+    item.classList.remove("dr2g-sidebar-keyword-blocked");
+    if (sst && sst.controls && sst.controls.parentElement) {
+      sst.controls.remove();
+    }
+    if (sst) {
+      sst.controls = null;
+      sst.badge = null;
+      sst.matchedKeyword = "";
+      sst.revealed = false;
+    }
+  }
+
+  function extractHandleFromItem(item) {
+    if (!(item instanceof Element)) return "";
+    const dataHref = item.getAttribute("data-href") || item.getAttribute("href") || "";
+    const mHref = dataHref.match(/^\/([A-Za-z0-9_]{1,15})(?:\/status\/|$|\?)/);
+    if (mHref) {
+      const h = normalizeHandle(mHref[1]);
+      if (h && !RESERVED_X_PATHS.has(h)) return h;
+    }
+    const avatarImg = item.querySelector('img[alt^="@"]');
+    if (avatarImg) {
+      const h = normalizeHandle((avatarImg.getAttribute("alt") || "").trim());
+      if (h && !RESERVED_X_PATHS.has(h)) return h;
+    }
+    const spans = item.querySelectorAll('span[dir="ltr"]');
+    for (const sp of spans) {
+      const txt = (sp.textContent || "").trim();
+      const m = txt.match(/^@([A-Za-z0-9_]{1,15})$/);
+      if (m) {
+        const h = normalizeHandle(m[1]);
+        if (h && !RESERVED_X_PATHS.has(h)) return h;
+      }
+    }
+    return "";
+  }
+
+  function isOverlaySidebarItem(item) {
+    if (!(item instanceof Element)) return false;
+    return item.matches('a[role="option"], div[role="listitem"] > div[role="link"][data-href*="/status/"]');
+  }
+
+  function applySidebarKeywordState(item) {
+    const sst = sidebarKeywordTracked.get(item);
+    if (!sst || !sst.matchedKeyword || !settings.enabled || !settings.keywordFilterEnabled) {
+      clearSidebarKeywordState(item);
+      return;
+    }
+    if (!sst.controls || !sst.controls.isConnected) {
+      const controls = document.createElement("div");
+      controls.className = "dr2g-sidebar-controls";
+      const badge = document.createElement("button");
+      badge.type = "button";
+      badge.className = "dr2g-badge dr2g-blocked";
+      // Keep Search autocomplete popover open when toggling Show/Hide.
+      for (const evtName of ["mousedown", "pointerdown"]) {
+        badge.addEventListener(evtName, (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+        });
+      }
+      badge.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const st = sidebarKeywordTracked.get(item);
+        if (!st) return;
+        st.revealed = !st.revealed;
+        applySidebarKeywordState(item);
+      });
+      controls.appendChild(badge);
+      item.classList.add("dr2g-sidebar-host");
+      item.insertBefore(controls, item.firstChild);
+      sst.controls = controls;
+      sst.badge = badge;
+    }
+    const showDetails = settings.badgeVerbosity === "detailed";
+    const kw = sst.matchedKeyword;
+    const useOverlayRevealed = isOverlaySidebarItem(item);
+    if (!sst.revealed) {
+      item.classList.add("dr2g-sidebar-keyword-blocked");
+      sst.controls.classList.remove("dr2g-sidebar-controls-revealed", "dr2g-sidebar-controls-overlay-revealed");
+      sst.badge.className = "dr2g-badge dr2g-blocked";
+      sst.badge.textContent = showDetails ? `Spoiler (${kw}) · Show` : "Spoiler · Show";
+      setTooltip(
+        sst.badge,
+        showDetails
+          ? `Blocked by keyword "${kw}". Click to show.`
+          : "Matched filtered spoiler keyword. Click to show."
+      );
+      recordSpoilerBlocked(`sidebar:${kw}:${(sst.textSig || "").slice(0, 48)}`);
+    } else {
+      item.classList.remove("dr2g-sidebar-keyword-blocked");
+      sst.controls.classList.toggle("dr2g-sidebar-controls-revealed", !useOverlayRevealed);
+      sst.controls.classList.toggle("dr2g-sidebar-controls-overlay-revealed", useOverlayRevealed);
+      sst.badge.className = "dr2g-badge dr2g-revealed";
+      sst.badge.textContent = showDetails ? `Shown (${kw}) · Hide` : "Shown · Hide";
+      setTooltip(sst.badge, "Click to hide again.");
+    }
+  }
+
+  function evaluateSidebarKeywordItem(item) {
+    if (!(item instanceof Element)) return false;
+    if (item.closest('article, [data-testid="tweet"]')) return false;
+    if (!settings.enabled || !settings.keywordFilterEnabled || (!activeKeywordRegex && !activeCjkKeywordRegex && !activeHandleKeywordRegex)) {
+      if (sidebarKeywordTracked.has(item)) {
+        clearSidebarKeywordState(item);
+        sidebarKeywordTracked.delete(item);
+        sidebarKeywordEls.delete(item);
+      }
+      return false;
+    }
+    const dataHref = item.getAttribute("data-href") || "";
+    const isMediaTile = /\/status\/\d+/.test(dataHref);
+    const isOption = item.matches('a[role="option"]');
+    const isUserCard =
+      !isMediaTile &&
+      ((isOption && !!item.querySelector(".x-avatar")) ||
+        item.matches(
+          'aside [data-who-to-follow] div[role="link"][data-href], [data-testid="UserCell"], div[role="link"][data-href^="/"]:has(button[aria-label^="Follow @"]), div[role="link"][data-href^="/"]:has(button[aria-label^="Following @"]), div[role="link"][data-href^="/"]:has(button[aria-label^="Unfollow @"])'
+        ));
+    const handle = extractHandleFromItem(item);
+    if (handle && trustedHandleSet.has(handle)) {
+      if (sidebarKeywordTracked.has(item)) {
+        clearSidebarKeywordState(item);
+        sidebarKeywordTracked.delete(item);
+        sidebarKeywordEls.delete(item);
+      }
+      return false;
+    }
+
+    const text = extractSidebarItemText(item);
+    let matched = "";
+    if (isMediaTile) {
+      if (settings.filterUsernames !== false && handle) {
+        matched = matchHandleKeyword(handle);
+      }
+    } else if (isUserCard) {
+      if (settings.filterUsernames !== false) {
+        matched = matchKeywordInText(text);
+        if (!matched && handle) {
+          matched = matchHandleKeyword(handle);
+        }
+      }
+    } else {
+      matched = matchKeywordInText(text);
+      if (!matched && isOption && text.trim().startsWith("@") && settings.filterUsernames !== false) {
+        matched = matchHandleKeyword(text.trim());
+      }
+    }
+
+    if (!matched) {
+      if (sidebarKeywordTracked.has(item)) {
+        clearSidebarKeywordState(item);
+        sidebarKeywordTracked.delete(item);
+        sidebarKeywordEls.delete(item);
+      }
+      return false;
+    }
+    let sst = sidebarKeywordTracked.get(item);
+    if (!sst) {
+      sst = {
+        matchedKeyword: matched,
+        textSig: text.slice(0, 64),
+        revealed: false,
+        controls: null,
+        badge: null,
+      };
+      sidebarKeywordTracked.set(item, sst);
+      sidebarKeywordEls.add(item);
+    } else {
+      sst.matchedKeyword = matched;
+    }
+    applySidebarKeywordState(item);
+    return !sst.revealed;
+  }
+
+  function evaluateProfileHeader(root) {
+    if (!settings.enabled || !settings.keywordFilterEnabled || settings.filterUsernames === false) {
+      for (const el of Array.from(sidebarKeywordEls)) {
+        const sst = sidebarKeywordTracked.get(el);
+        if (sst && sst.isProfileHeader) {
+          clearSidebarKeywordState(el);
+          sidebarKeywordTracked.delete(el);
+          sidebarKeywordEls.delete(el);
+        }
+      }
+      return;
+    }
+    if (!root || !(root instanceof Element)) return;
+    const h1 = root.matches("main h1") ? root : root.querySelector("main h1");
+    if (!h1) return;
+    const main = h1.closest("main");
+    if (!main) return;
+    const hasProfileMedia = !!(
+      main.querySelector('a[href$="/header_photo"], a[href$="/photo"]')
+    );
+    if (!hasProfileMedia) return;
+    let headerContainer = h1.parentElement;
+    for (let i = 0; i < 6 && headerContainer && headerContainer !== main; i++) {
+      if (headerContainer.querySelector('a[href$="/photo"]') || headerContainer.querySelector('a[href$="/header_photo"]')) {
+        break;
+      }
+      headerContainer = headerContainer.parentElement;
+    }
+    if (!headerContainer || headerContainer === main) return;
+
+    const handle = extractHandleFromItem(headerContainer) || normalizeHandle(location.pathname.split("/")[1] || "");
+    if (handle && trustedHandleSet.has(handle)) {
+      if (sidebarKeywordTracked.has(headerContainer)) {
+        clearSidebarKeywordState(headerContainer);
+        sidebarKeywordTracked.delete(headerContainer);
+        sidebarKeywordEls.delete(headerContainer);
+      }
+      return;
+    }
+    const text = extractSidebarItemText(headerContainer);
+    let matched = matchKeywordInText(text);
+    if (!matched && handle) {
+      matched = matchHandleKeyword(handle);
+    }
+    if (!matched) {
+      if (sidebarKeywordTracked.has(headerContainer)) {
+        clearSidebarKeywordState(headerContainer);
+        sidebarKeywordTracked.delete(headerContainer);
+        sidebarKeywordEls.delete(headerContainer);
+      }
+      return;
+    }
+    let sst = sidebarKeywordTracked.get(headerContainer);
+    if (!sst) {
+      sst = {
+        matchedKeyword: matched,
+        textSig: text.slice(0, 64),
+        revealed: false,
+        controls: null,
+        badge: null,
+        isProfileHeader: true,
+      };
+      sidebarKeywordTracked.set(headerContainer, sst);
+      sidebarKeywordEls.add(headerContainer);
+    } else {
+      sst.matchedKeyword = matched;
+      sst.isProfileHeader = true;
+    }
+    applySidebarKeywordState(headerContainer);
+  }
+
+  // Prevent clicking a blurred Today's News / What's happening item from navigating away.
+  for (const evtName of ["click", "pointerdown"]) {
+    document.addEventListener(
+      evtName,
+      (ev) => {
+        const t = ev.target;
+        if (!(t instanceof Element)) return;
+        if (t.closest(".dr2g-sidebar-controls")) return;
+        const blocked = t.closest(".dr2g-sidebar-keyword-blocked");
+        if (!blocked) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+      },
+      true
+    );
   }
 
   function setTooltip(el, text) {
@@ -503,18 +910,14 @@
 
   function updateActiveBackendFromEngine(engine) {
     if (!engine) return;
-    if (engine.status === (DG.ENGINE_STATUS && DG.ENGINE_STATUS.LOCAL_SERVER)) {
-      activeBackend = "local";
-    } else if (engine.browserRuntime) {
+    if (engine.browserRuntime) {
       activeBackend = String(engine.browserRuntime);
     }
   }
 
   function updateActiveBackendFromResp(resp) {
     if (!resp) return;
-    if (resp.engineStatus === (DG.ENGINE_STATUS && DG.ENGINE_STATUS.LOCAL_SERVER)) {
-      activeBackend = "local";
-    } else if (resp.runtime) {
+    if (resp.runtime) {
       activeBackend = String(resp.runtime);
     }
   }
@@ -641,19 +1044,25 @@
   }
 
   function extractTweetHandle(el) {
-    if (!(el instanceof Element)) return "";
-    const article = el.closest('article, [data-testid="tweet"]');
-    const quoteFrame = el.closest('div[data-slot="embedded-tweet-frame"]');
+    const anchor = resolveLiveAnchor(el);
+    if (!anchor) return "";
+    const article = anchor.closest('article, [data-testid="tweet"]');
+    const quoteFrame = anchor.closest('div[data-slot="embedded-tweet-frame"]');
     if (quoteFrame) {
       // Strictly search only inside the quoted container; never fall back to outer tweet
       return findHandleInScope(quoteFrame, false);
     }
-    const nestedQuote = el.closest('[role="link"][tabindex="0"]');
+    const nestedQuote = anchor.closest('[role="link"][tabindex="0"]');
     if (nestedQuote && article && article.contains(nestedQuote) && nestedQuote !== article) {
       return findHandleInScope(nestedQuote, false);
     }
     if (article) {
       return findHandleInScope(article, true);
+    }
+    const tile = anchor.closest('div[role="link"][data-href*="/status/"], a[href*="/status/"]');
+    if (tile) {
+      const h = extractHandleFromItem(tile);
+      if (h) return h;
     }
     return "";
   }
@@ -681,14 +1090,15 @@
   }
 
   function extractTweetUrl(el) {
-    if (el instanceof Element) {
-      const article = el.closest('article, [data-testid="tweet"]');
-      const quoteFrame = el.closest('div[data-slot="embedded-tweet-frame"]');
+    const anchor = resolveLiveAnchor(el);
+    if (anchor) {
+      const article = anchor.closest('article, [data-testid="tweet"]');
+      const quoteFrame = anchor.closest('div[data-slot="embedded-tweet-frame"]');
       if (quoteFrame) {
         const u = findTweetUrlInScope(quoteFrame, false);
         if (u) return u;
       }
-      const nestedQuote = el.closest('[role="link"][tabindex="0"]');
+      const nestedQuote = anchor.closest('[role="link"][tabindex="0"]');
       if (nestedQuote && article && article.contains(nestedQuote) && nestedQuote !== article) {
         const u = findTweetUrlInScope(nestedQuote, false);
         if (u) return u;
@@ -766,8 +1176,8 @@
   let nextReqId = 1;
   const inflightByMediaKey = new Map(); // mediaKey -> Set<imgEl>
 
-  const ALLOWED_PATH_RE = /^\/(media|amplify_video_thumb|tweet_video_thumb|ext_tw_video_thumb|card_img)\//;
-  const EXCLUDED_PATH_RE = /^\/(profile_images|profile_banners|emoji|semantic_core_img)\//;
+  const ALLOWED_PATH_RE = /^\/(media|amplify_video_thumb|tweet_video_thumb|ext_tw_video_thumb|card_img|profile_images|profile_banners)\//;
+  const EXCLUDED_PATH_RE = /^\/(emoji|semantic_core_img)\//;
 
   function classifyKind(img) {
     const rawSrc = img.currentSrc || img.getAttribute("src") || "";
@@ -784,24 +1194,37 @@
     if (EXCLUDED_PATH_RE.test(parsed.pathname)) return null;
     if (!ALLOWED_PATH_RE.test(parsed.pathname)) return null;
 
-    // Exclude avatars and tiny affiliate badges even if URL somehow differs
-    if (img.closest('div.x-avatar, [data-testid="Tweet-User-Avatar"], [data-post-avatar="true"]')) {
+    const isProfilePath = parsed.pathname.startsWith("/profile_images/");
+    if (isProfilePath && !settings.includeProfileIcons) {
+      return null;
+    }
+
+    // Exclude avatars when profile icon checking is disabled
+    if (
+      !settings.includeProfileIcons &&
+      img.closest('div.x-avatar, [data-testid="Tweet-User-Avatar"], [data-post-avatar="true"]')
+    ) {
       return null;
     }
 
     const rect = img.getBoundingClientRect();
     const w = Math.max(rect.width, img.naturalWidth || 0, parseFloat(img.getAttribute("width")) || 0);
     const h = Math.max(rect.height, img.naturalHeight || 0, parseFloat(img.getAttribute("height")) || 0);
+    if (isProfilePath) {
+      if (w > 0 && h > 0 && w < 24 && h < 24) return null;
+      return "avatar";
+    }
     // Skip tiny icons; note quote-tweet thumbnails can be 96x96 so 48px is a safe floor
     if (w > 0 && h > 0 && w < 48 && h < 48) return null;
 
     if (parsed.pathname.startsWith("/media/")) return "photo";
+    if (parsed.pathname.startsWith("/profile_banners/")) return "banner";
     if (
       parsed.pathname.startsWith("/amplify_video_thumb/") ||
       parsed.pathname.startsWith("/tweet_video_thumb/") ||
       parsed.pathname.startsWith("/ext_tw_video_thumb/")
     ) {
-      return settings.includeVideoThumbs ? "video_thumb" : null;
+      return settings.includeVideoThumbs || settings.multiFrameVideo ? "video_thumb" : null;
     }
     if (parsed.pathname.startsWith("/card_img/")) {
       return settings.includeCardImages ? "card_img" : null;
@@ -885,34 +1308,39 @@
 
   function untrackElement(el) {
     if (!el) return;
+    const scopeInfo = getMediaTweetScope(el);
     const st = tracked.get(el);
     trackedEls.delete(el);
     tracked.delete(el);
     el.classList.remove("dr2g-blur", "dr2g-pending-blur");
-    if (!st) return;
-    if (st.mediaKey) {
-      const set = inflightByMediaKey.get(st.mediaKey);
-      if (set) {
-        set.delete(el);
-        if (set.size === 0) {
-          inflightByMediaKey.delete(st.mediaKey);
+    if (st) {
+      if (st.mediaKey) {
+        const set = inflightByMediaKey.get(st.mediaKey);
+        if (set) {
+          set.delete(el);
+          if (set.size === 0) {
+            inflightByMediaKey.delete(st.mediaKey);
+          }
         }
       }
-    }
-    if (st.controls && st.controls.parentElement) {
-      st.controls.remove();
-    }
-    if (st.lastVideoContainer && videoContainerOwner.get(st.lastVideoContainer) === el) {
-      videoContainerOwner.delete(st.lastVideoContainer);
-    }
-    if (st.lockedContainers) {
-      for (const c of st.lockedContainers) {
-        const owner = videoContainerOwner.get(c);
-        if (!owner || owner === el) {
-          unlockContainer(c);
-        }
+      if (st.controls && st.controls.parentElement) {
+        st.controls.remove();
       }
-      st.lockedContainers.clear();
+      if (st.lastVideoContainer && videoContainerOwner.get(st.lastVideoContainer) === el) {
+        videoContainerOwner.delete(st.lastVideoContainer);
+      }
+      if (st.lockedContainers) {
+        for (const c of st.lockedContainers) {
+          const owner = videoContainerOwner.get(c);
+          if (!owner || owner === el) {
+            unlockContainer(c);
+          }
+        }
+        st.lockedContainers.clear();
+      }
+    }
+    if (scopeInfo.scope) {
+      syncTweetTextBlurForScope(scopeInfo.scope, scopeInfo.ignoreNestedQuote);
     }
   }
 
@@ -1145,7 +1573,7 @@
   let activeToast = null;
   let activeToastTimer = null;
 
-  function showToast(message) {
+  function showToast(message, isError = false) {
     if (activeToast && activeToast.parentElement) {
       activeToast.remove();
     }
@@ -1154,9 +1582,9 @@
       activeToastTimer = null;
     }
     const toast = document.createElement("div");
-    toast.className = "dr2g-toast";
-    toast.setAttribute("role", "status");
-    toast.setAttribute("aria-live", "polite");
+    toast.className = isError ? "dr2g-toast dr2g-toast-error" : "dr2g-toast";
+    toast.setAttribute("role", isError ? "alert" : "status");
+    toast.setAttribute("aria-live", isError ? "assertive" : "polite");
     toast.textContent = message;
     document.body.appendChild(toast);
     activeToast = toast;
@@ -1164,7 +1592,23 @@
       if (toast.parentElement) toast.remove();
       if (activeToast === toast) activeToast = null;
       activeToastTimer = null;
-    }, 2500);
+    }, isError ? 3800 : 2500);
+  }
+
+  function formatReportError(resp, actionLabel) {
+    if (resp && (resp.uploadStatus === 429 || resp.uploadError === "rate_limited")) {
+      return "Report limit reached — try again later";
+    }
+    if (resp && (resp.uploadStatus === 503 || resp.uploadError === "busy")) {
+      return "Report server is busy — try again later";
+    }
+    if (resp && resp.uploadError === "unreachable") {
+      return "Could not reach report server (blocked or offline)";
+    }
+    if (resp && resp.uploadStatus) {
+      return `${actionLabel} failed (HTTP ${resp.uploadStatus})`;
+    }
+    return `${actionLabel} failed`;
   }
 
   function reportTrackedElement(img, verdict) {
@@ -1179,7 +1623,7 @@
       tweet_url: extractTweetUrl(img),
       media_url: st.url || "",
       media_key: mediaKey,
-      kind: st.kind || "photo",
+      kind: st.kind === "banner" ? "photo" : (st.kind || "photo"),
       score: typeof score === "number" && Number.isFinite(score) ? Number(score.toFixed(4)) : null,
       threshold: Number(thr.toFixed(4)),
       model_id: st.modelId || activeModelId || "danganguard",
@@ -1188,13 +1632,15 @@
     };
     setReportedState(mediaKey, verdict, true);
     syncReportButtons(st);
-    showToast(verdict === "fp" ? "Reported as not a spoiler" : "Reported as missed spoiler");
+    showToast("Sending report…");
     if (chrome.runtime && chrome.runtime.id) {
       chrome.runtime.sendMessage({ type: "SUBMIT_REPORT", payload }, (resp) => {
         if (chrome.runtime.lastError || !resp || !resp.ok) {
           setReportedState(mediaKey, verdict, false);
           syncReportButtons(st);
-          showToast("Could not save report");
+          showToast(formatReportError(resp, "Report"), true);
+        } else {
+          showToast(verdict === "fp" ? "Reported as not a spoiler" : "Reported as missed spoiler");
         }
       });
     }
@@ -1208,7 +1654,7 @@
     if (!mediaKey) return false;
     setReportedState(mediaKey, verdict, false);
     syncReportButtons(st);
-    showToast("Report removed");
+    showToast("Removing report…");
     if (chrome.runtime && chrome.runtime.id) {
       chrome.runtime.sendMessage(
         { type: "REMOVE_REPORT", payload: { media_key: mediaKey, verdict } },
@@ -1216,7 +1662,9 @@
           if (chrome.runtime.lastError || !resp || !resp.ok) {
             setReportedState(mediaKey, verdict, true);
             syncReportButtons(st);
-            showToast("Could not remove report");
+            showToast(formatReportError(resp, "Undo"), true);
+          } else {
+            showToast("Report removed");
           }
         }
       );
@@ -1234,6 +1682,26 @@
     }
   }
 
+  function isCompactMediaTarget(img, host, st) {
+    if (st && st.kind === "avatar") {
+      return true;
+    }
+    if (
+      img instanceof Element &&
+      img.closest('aside, a[href^="/i/trending/"], div[role="link"][data-href^="/i/trending/"], div[role="link"][data-href^="/search"]')
+    ) {
+      return true;
+    }
+    const target = host || img;
+    if (target instanceof Element) {
+      const r = target.getBoundingClientRect();
+      if ((r.width > 0 && r.width < 150) || (r.height > 0 && r.height < 110)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function applyVisualState(img) {
     const st = tracked.get(img);
     if (!st) return;
@@ -1244,6 +1712,11 @@
     const host = st.controls && st.controls.parentElement;
     if (host) host.classList.toggle("dr2g-badge-hover", !settings.showBadges);
     const showDetails = settings.badgeVerbosity === "detailed";
+    const compact = isCompactMediaTarget(img, host, st);
+    if (st.controls) {
+      st.controls.classList.toggle("dr2g-controls-compact", compact);
+      st.controls.classList.remove("dr2g-controls-compact-center");
+    }
 
     if (!settings.enabled) {
       img.classList.remove("dr2g-blur", "dr2g-pending-blur");
@@ -1288,6 +1761,7 @@
         );
       }
       updateSubButtons(st, false, false);
+      syncTweetTextBlurForEl(img);
       return;
     }
 
@@ -1306,6 +1780,7 @@
         setTooltip(badge, "Checking this media…");
       }
       updateSubButtons(st, false, false);
+      syncTweetTextBlurForEl(img);
       return;
     }
 
@@ -1395,6 +1870,7 @@
         );
       }
       updateSubButtons(st, false, false);
+      syncTweetTextBlurForEl(img);
       return;
     }
 
@@ -1402,23 +1878,30 @@
       img.classList.add("dr2g-blur");
       setContainerVideoLock(img, container, true);
       recordSpoilerBlocked(`media:${st.mediaKey}`);
+      if (st.controls && compact) {
+        st.controls.classList.add("dr2g-controls-compact-center");
+      }
       if (badge) {
         badge.className = "dr2g-badge dr2g-blocked";
-        badge.textContent = `Hidden ${effectiveScore.toFixed(2)}${showDetails ? timingTag : ""} · Show`;
+        badge.textContent = compact
+          ? "Show"
+          : `Hidden ${effectiveScore.toFixed(2)}${showDetails ? timingTag : ""} · Show`;
         setTooltip(
           badge,
           showDetails
             ? `Score ${effectiveScore.toFixed(4)} ≥ ${getActiveThreshold().toFixed(4)}${timingNote}. Click to show.`
-            : "Spoiler detected. Click to show."
+            : `Spoiler detected (${effectiveScore.toFixed(2)}). Click to show.`
         );
       }
-      updateSubButtons(st, false, !!st.handle, true);
+      updateSubButtons(st, false, !compact && !!st.handle, !compact);
     } else if (blocked && st.revealed) {
       img.classList.remove("dr2g-blur");
       setContainerVideoLock(img, container, false);
       if (badge) {
         badge.className = "dr2g-badge dr2g-revealed";
-        badge.textContent = `Shown ${effectiveScore.toFixed(2)}${showDetails ? timingTag : ""} · Hide`;
+        badge.textContent = compact
+          ? "Hide"
+          : `Shown ${effectiveScore.toFixed(2)}${showDetails ? timingTag : ""} · Hide`;
         setTooltip(
           badge,
           showDetails
@@ -1426,17 +1909,22 @@
             : "Click to hide."
         );
       }
-      updateSubButtons(st, false, !!st.handle, true);
+      updateSubButtons(st, false, !compact && !!st.handle, !compact);
     } else if (isUncheckedBlock && !st.revealed) {
       img.classList.add("dr2g-blur");
       setContainerVideoLock(img, container, true);
+      if (st.controls && compact) {
+        st.controls.classList.add("dr2g-controls-compact-center");
+      }
       if (badge) {
         const lbl = uncheckedLabelForStatus(fs.status);
         const retryTag = fs.retrying ? " · retrying" : "";
         badge.className = "dr2g-badge dr2g-err";
-        badge.textContent = showDetails
-          ? `Unchecked · ${lbl}${retryTag} · Show`
-          : "Unchecked · Show";
+        badge.textContent = compact
+          ? "Show"
+          : showDetails
+            ? `Unchecked · ${lbl}${retryTag} · Show`
+            : "Unchecked · Show";
         setTooltip(
           badge,
           showDetails
@@ -1444,14 +1932,16 @@
             : "Couldn't check video frames. Click to show."
         );
       }
-      updateSubButtons(st, !(fs && fs.retrying), !!st.handle, true);
+      updateSubButtons(st, !(fs && fs.retrying), !compact && !!st.handle, !compact);
     } else if (isUncheckedBlock && st.revealed) {
       img.classList.remove("dr2g-blur");
       setContainerVideoLock(img, container, false);
       if (badge) {
         const lbl = uncheckedLabelForStatus(fs.status);
         badge.className = "dr2g-badge dr2g-revealed";
-        badge.textContent = showDetails ? `Shown · ${lbl} · Hide` : "Shown · Hide";
+        badge.textContent = compact
+          ? "Hide"
+          : showDetails ? `Shown · ${lbl} · Hide` : "Shown · Hide";
         setTooltip(
           badge,
           showDetails
@@ -1459,21 +1949,25 @@
             : "Click to hide."
         );
       }
-      updateSubButtons(st, !(fs && fs.retrying), !!st.handle, true);
+      updateSubButtons(st, !(fs && fs.retrying), !compact && !!st.handle, !compact);
     } else {
       img.classList.remove("dr2g-blur");
       setContainerVideoLock(img, container, false);
       if (badge) {
-        badge.className = "dr2g-badge dr2g-allow";
-        badge.textContent = `${effectiveScore.toFixed(2)}${showDetails ? timingTag : ""}`;
-        setTooltip(
-          badge,
-          showDetails
-            ? `Not a spoiler (${st.kind}): score ${effectiveScore.toFixed(4)} is below ${thr.toFixed(4)}${timingNote}`
-            : "Not a spoiler."
-        );
+        if (st.kind === "avatar") {
+          badge.className = "dr2g-badge dr2g-hidden";
+        } else {
+          badge.className = "dr2g-badge dr2g-allow";
+          badge.textContent = `${effectiveScore.toFixed(2)}${!compact && showDetails ? timingTag : ""}`;
+          setTooltip(
+            badge,
+            showDetails
+              ? `Not a spoiler (${st.kind}): score ${effectiveScore.toFixed(4)} is below ${thr.toFixed(4)}${timingNote}`
+              : "Not a spoiler."
+          );
+        }
       }
-      updateSubButtons(st, false, false, false, true);
+      updateSubButtons(st, false, false, false, st.kind !== "avatar" && !compact);
     }
     syncTweetTextBlurForEl(img);
   }
@@ -1552,7 +2046,7 @@
     let consecutiveTimeouts = 0;
 
     try {
-      const resp = await fetch(src);
+      const resp = await fetch(src, { credentials: "omit" });
       if (!resp.ok) {
         return { frames: [], targetCount: 0, timedOut: 0, status: "cors", captureMs: performance.now() - t0 };
       }
@@ -2265,7 +2759,7 @@
   }
 
   function processVideoPoster(video) {
-    if (!settings.enabled || !settings.includeVideoThumbs) return;
+    if (!settings.enabled || (!settings.includeVideoThumbs && !settings.multiFrameVideo)) return;
     if (!(video instanceof HTMLVideoElement)) return;
     if (isInsideKeywordBlockedTweet(video)) return;
     const poster = video.getAttribute("poster") || video.poster || "";
@@ -2359,15 +2853,20 @@
       for (const article of articles) {
         evaluateTweetKeywords(article);
       }
+      const parentSide = root.closest(SIDEBAR_ITEM_SELECTOR);
+      if (parentSide) evaluateSidebarKeywordItem(parentSide);
+      const sideItems = root.querySelectorAll(SIDEBAR_ITEM_SELECTOR);
+      for (const item of sideItems) {
+        evaluateSidebarKeywordItem(item);
+      }
+      evaluateProfileHeader(root);
     }
     // Scan images inside any <article> (covers new Tailwind DOM, replies, quote tweets)
-    // plus legacy data-testid containers and standalone media images in timelines/modals
-    const imgs =
-      root instanceof HTMLImageElement
-        ? [root]
-        : root.querySelectorAll(
-            'article img, [data-testid="tweet"] img, [data-testid="tweetPhoto"] img, a[aria-label="Image"][data-engagement-action="media"] img, img[alt="Video thumbnail"], img[alt="Card image"]'
-          );
+    // plus legacy data-testid containers, Explore / Today's News / sidebar, Media grids, and profile banners
+    const imgQuery = settings.includeProfileIcons
+      ? 'article img, [data-testid="tweet"] img, [data-testid="tweetPhoto"] img, a[aria-label="Image"][data-engagement-action="media"] img, a[href^="/i/trending/"] img, div[role="link"][data-href^="/i/trending/"] img, div[role="link"][data-href^="/search"] img, div[role="link"][data-href*="/status/"] img, a[href*="/status/"] img, a[href$="/header_photo"] img, div[role="dialog"] img, aside img, .x-avatar img, [data-testid="Tweet-User-Avatar"] img, [data-post-avatar="true"] img, img[alt="Video thumbnail"], img[alt="Card image"]'
+      : 'article img, [data-testid="tweet"] img, [data-testid="tweetPhoto"] img, a[aria-label="Image"][data-engagement-action="media"] img, a[href^="/i/trending/"] img, div[role="link"][data-href^="/i/trending/"] img, div[role="link"][data-href^="/search"] img, div[role="link"][data-href*="/status/"] img, a[href*="/status/"] img, a[href$="/header_photo"] img, div[role="dialog"] img, aside img, img[alt="Video thumbnail"], img[alt="Card image"]';
+    const imgs = root instanceof HTMLImageElement ? [root] : root.querySelectorAll(imgQuery);
 
     for (const img of imgs) {
       io.observe(img);
@@ -2438,8 +2937,93 @@
 
   function isOwnUiNode(node) {
     if (!(node instanceof Element)) return false;
-    return !!node.closest(".dr2g-controls, .dr2g-tweet-controls, .dr2g-tooltip, .dr2g-toast");
+    return !!node.closest(
+      ".dr2g-controls, .dr2g-tweet-controls, .dr2g-sidebar-controls, .dr2g-tooltip, .dr2g-toast, .dr2g-dl-toast"
+    );
   }
+
+  let dlToastEl = null;
+  let dlToastShown = false;
+  let dlToastHideTimer = null;
+
+  function renderDownloadToast(progress) {
+    if (!progress || !progress.phase) return;
+    if (dlToastHideTimer) {
+      clearTimeout(dlToastHideTimer);
+      dlToastHideTimer = null;
+    }
+
+    const phase = progress.phase;
+    if (phase === "idle" || phase === "error") {
+      if (dlToastEl && dlToastEl.parentElement) dlToastEl.remove();
+      dlToastEl = null;
+      return;
+    }
+    if (phase === "ready") {
+      if (!dlToastShown) return;
+      if (dlToastEl && dlToastEl.isConnected) {
+        const label = dlToastEl.querySelector(".dr2g-dl-toast-label");
+        const fill = dlToastEl.querySelector(".dr2g-dl-fill");
+        if (label) label.textContent = "Spoiler detector ready";
+        if (fill) {
+          fill.classList.remove("dr2g-dl-fill-indeterminate");
+          fill.style.width = "100%";
+        }
+        dlToastHideTimer = setTimeout(() => {
+          if (dlToastEl && dlToastEl.parentElement) dlToastEl.remove();
+          dlToastEl = null;
+          dlToastShown = false;
+        }, 2200);
+      }
+      return;
+    }
+
+    dlToastShown = true;
+    if (!dlToastEl || !dlToastEl.isConnected) {
+      dlToastEl = document.createElement("div");
+      dlToastEl.id = "dr2g-dl-toast";
+      dlToastEl.className = "dr2g-dl-toast";
+      dlToastEl.setAttribute("role", "status");
+      dlToastEl.setAttribute("aria-live", "polite");
+      dlToastEl.innerHTML =
+        '<div class="dr2g-dl-toast-row">' +
+        '<span class="dr2g-dl-toast-label"></span>' +
+        "</div>" +
+        '<div class="dr2g-dl-track"><div class="dr2g-dl-fill"></div></div>';
+      document.body.appendChild(dlToastEl);
+    }
+
+    const label = dlToastEl.querySelector(".dr2g-dl-toast-label");
+    const fill = dlToastEl.querySelector(".dr2g-dl-fill");
+    if (phase === "downloading") {
+      const pct = Number.isFinite(progress.percent)
+        ? Math.min(100, Math.max(0, Math.round(progress.percent)))
+        : 0;
+      if (label) label.textContent = `Downloading spoiler model… ${pct}%`;
+      if (fill) {
+        fill.classList.remove("dr2g-dl-fill-indeterminate");
+        fill.style.width = `${pct}%`;
+      }
+    } else if (phase === "verifying") {
+      if (label) label.textContent = "Verifying spoiler model…";
+      if (fill) {
+        fill.classList.remove("dr2g-dl-fill-indeterminate");
+        fill.style.width = "100%";
+      }
+    } else if (phase === "initializing") {
+      if (label) label.textContent = "Starting spoiler detector…";
+      if (fill) {
+        fill.classList.add("dr2g-dl-fill-indeterminate");
+        fill.style.width = "100%";
+      }
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === "DOWNLOAD_PROGRESS" && msg.progress) {
+      renderDownloadToast(msg.progress);
+    }
+  });
 
   const pendingAddedNodes = new Set();
   let pendingScanRaf = 0;
@@ -2522,10 +3106,13 @@
         calibrationVersion: settings.calibrationVersion,
         threshold: settings.threshold,
         preset: settings.preset,
-        enginePreference: settings.enginePreference,
         browserModelPreference: settings.browserModelPreference,
         modelThresholds: settings.modelThresholds,
         modelPresets: settings.modelPresets,
+        customKeywords: settings.customKeywords,
+        useDr2JpPreset: settings.useDr2JpPreset,
+        filterUsernames: settings.filterUsernames,
+        includeProfileIcons: settings.includeProfileIcons,
       });
     }
     rebuildTrustedHandleSet();
@@ -2536,6 +3123,9 @@
       void chrome.runtime.lastError;
       if (resp && resp.ok && resp.engine) {
         updateActiveBackendFromEngine(resp.engine);
+        if (resp.engine.downloadProgress) {
+          renderDownloadToast(resp.engine.downloadProgress);
+        }
         if (resp.engine.activeModel) {
           syncActiveModel(resp.engine.activeModel, true);
         }
@@ -2557,10 +3147,10 @@
       }
       settings[k] = v.newValue;
       if (k === "trustedHandles") trustedChanged = true;
-      if (k === "keywordFilterEnabled" || k === "useDr2CastPreset" || k === "customKeywords") {
+      if (k === "keywordFilterEnabled" || k === "filterUsernames" || k === "useDr2CastPreset" || k === "useDr2JpPreset" || k === "customKeywords") {
         keywordChanged = true;
       }
-      if (k === "enginePreference" || k === "browserModelPreference") engineChanged = true;
+      if (k === "browserModelPreference") engineChanged = true;
     }
     if (trustedChanged) {
       rebuildTrustedHandleSet();
@@ -2572,7 +3162,7 @@
       refreshAllKeywordTweets();
     }
     refreshAllTracked();
-    if (settings.enabled && (trustedChanged || keywordChanged || changes.enabled)) {
+    if (settings.enabled && (trustedChanged || keywordChanged || changes.enabled || changes.includeProfileIcons)) {
       scanRoot(document.body);
     }
     if (engineChanged) {

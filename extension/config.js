@@ -1,13 +1,5 @@
 (() => {
   const MODELS = {
-    "danganguard-heavy": {
-      id: "danganguard-heavy",
-      label: "danganguard-heavy",
-      runtime: "local",
-      presets: { strict: 0.4374, balanced: 0.6189, relaxed: 0.7385 },
-      visiblePresets: ["strict", "balanced", "relaxed"],
-      defaultPreset: "balanced",
-    },
     danganguard: {
       id: "danganguard",
       label: "danganguard",
@@ -44,16 +36,19 @@
     },
   };
 
-  const DEFAULT_SERVER = "http://127.0.0.1:8765";
   const MODEL_CACHE_NAME = "danganguard-models-v1";
   const MODEL_HF_REPO = "https://huggingface.co/merdified/danganguard";
   const MODEL_REMOTE_BASE_URL = `${MODEL_HF_REPO}/resolve/main/v1`;
   const GITHUB_REPO = "merdified/danganguard-extension";
   const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
+  const GITHUB_ISSUES_URL = `https://github.com/${GITHUB_REPO}/issues/new/choose`;
   const UPDATE_CHECK_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
   const UPDATE_CHECK_TTL_MS = 6 * 60 * 60 * 1000;
+  // Set to deployed Cloudflare Worker URL (e.g. https://danganguard-reports.<subdomain>.workers.dev)
+  // and add that origin to manifest.json host_permissions.
+  const REPORT_API_URL = "https://danganguard-reports.danganguard.workers.dev";
   const DONATE_URL = "https://buymeacoffee.com/merdified";
-  const DONATE_PROMPT_THRESHOLD = 5;
+  const DONATE_PROMPT_THRESHOLD = 10;
   const WEBGPU_PROBE_MAX_MS = 250;
   const CALIBRATION_VERSION = 6;
 
@@ -70,6 +65,13 @@
     "slayhem mode",
     "jabberwock island",
     "neo world program",
+    "hope's peak academy",
+    "hopes peak academy",
+    "hope's peak",
+    "hopes peak",
+    "super duper high school level",
+    "super high school level",
+    "shsl",
     // Mascots & mastermind
     "monokuma",
     "monomi",
@@ -120,6 +122,77 @@
     "john danganronpa",
   ];
 
+  // Built-in Japanese terms, hashtags, returning DR2 cast & Sakutaro Higashi (東 才空太郎).
+  const DR2_JP_CAST_KEYWORDS = [
+    // Hashtags & titles / terms
+    "#danganronpa2",
+    "#danganronpa2x2",
+    "#dr2x2",
+    "#sdr2",
+    "#ダンガンロンパ",
+    "#ダンガンロンパ2",
+    "#ダンガンロンパ2x2",
+    "#スーパーダンガンロンパ2",
+    "#スーダン2",
+    "ダンガンロンパ2",
+    "ダンガンロンパ 2",
+    "ダンガンロンパ2x2",
+    "ダンガンロンパ 2x2",
+    "スーパーダンガンロンパ2",
+    "スーダン2",
+    "さよなら絶望学園",
+    "キョウキモード",
+    "ジャバウォック島",
+    "新世界プログラム",
+    "希望ヶ峰学園",
+    "希望ケ峰学園",
+    "希望ヶ峰",
+    "超高校級",
+    "モノクマ",
+    "モノミ",
+    "ウサミ",
+    "江ノ島盾子",
+    // Returning DR2 cast (16 students) + Sakutaro Higashi
+    "日向創",
+    "日向 創",
+    "カムクライズル",
+    "狛枝凪斗",
+    "狛枝 凪斗",
+    "狛枝",
+    "七海千秋",
+    "七海 千秋",
+    "田中眼蛇夢",
+    "田中 眼蛇夢",
+    "左右田和一",
+    "左右田 和一",
+    "十神白夜",
+    "十神 白夜",
+    "花村輝々",
+    "花村 輝々",
+    "弐大猫丸",
+    "弐大 猫丸",
+    "メカマル",
+    "九頭龍冬彦",
+    "九頭龍 冬彦",
+    "終里赤音",
+    "終里 赤音",
+    "ソニア・ネヴァーマインド",
+    "ソニアネヴァーマインド",
+    "西園寺日寄子",
+    "西園寺 日寄子",
+    "小泉真昼",
+    "小泉 真昼",
+    "罪木蜜柑",
+    "罪木 蜜柑",
+    "澪田唯吹",
+    "澪田 唯吹",
+    "辺古山ペコ",
+    "辺古山 ペコ",
+    "東才空太郎",
+    "東 才空太郎",
+    "才空太郎",
+  ];
+
   const CHANGELOG = [
     {
       version: "1.0.0",
@@ -133,35 +206,33 @@
     enabled: true,
     threshold: 0.5903,
     preset: "balanced",
-    enginePreference: "browser",
     browserModelPreference: "auto",
     modelThresholds: {
-      "danganguard-heavy": 0.6189,
       danganguard: 0.5903,
       "danganguard-cpu": 0.6041,
     },
     modelPresets: {
-      "danganguard-heavy": "balanced",
       danganguard: "balanced",
       "danganguard-cpu": "balanced",
     },
     trustedHandles: [],
     blurTweetText: true,
     keywordFilterEnabled: true,
+    filterUsernames: true,
     useDr2CastPreset: true,
+    useDr2JpPreset: true,
     customKeywords: [],
     showPresetThresholds: false,
     showBadges: false,
     badgeVerbosity: "simple",
-    hideWhileScanning: false,
+    hideWhileScanning: true,
     includeVideoThumbs: true,
-    multiFrameVideo: false,
+    multiFrameVideo: true,
     includeCardImages: true,
-    serverUrl: DEFAULT_SERVER,
+    includeProfileIcons: false,
   };
 
   const ENGINE_STATUS = {
-    LOCAL_SERVER: "LOCAL_SERVER",
     BROWSER_MODE: "BROWSER_MODE",
     DOWNLOADING: "DOWNLOADING",
     SERVER_OFF: "SERVER_OFF",
@@ -175,7 +246,13 @@
 
   function normalizeKeyword(raw) {
     if (typeof raw !== "string") return "";
-    const cleaned = raw.trim().replace(/\s+/g, " ").toLowerCase();
+    const cleaned = raw
+      .normalize("NFKC")
+      .replace(/×/g, "x")
+      .replace(/[’‘]/g, "'")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
     return cleaned || "";
   }
 
@@ -192,6 +269,9 @@
     };
     if (settings.useDr2CastPreset !== false) {
       for (const kw of DR2_CAST_KEYWORDS) add(kw);
+    }
+    if (settings.useDr2JpPreset !== false) {
+      for (const kw of DR2_JP_CAST_KEYWORDS) add(kw);
     }
     if (Array.isArray(settings.customKeywords)) {
       for (const kw of settings.customKeywords) add(kw);
@@ -274,17 +354,24 @@
       base.browserModelPreference = "danganguard-cpu";
       prefMigrated = true;
     }
-    if (!["browser", "auto", "local"].includes(base.enginePreference)) {
-      base.enginePreference = DEFAULT_SETTINGS.enginePreference;
-      prefMigrated = true;
-    }
     if (!Array.isArray(base.customKeywords)) {
       base.customKeywords = [];
       prefMigrated = true;
     }
+    if (typeof base.useDr2JpPreset !== "boolean") {
+      base.useDr2JpPreset = true;
+      prefMigrated = true;
+    }
+    if (typeof base.filterUsernames !== "boolean") {
+      base.filterUsernames = true;
+      prefMigrated = true;
+    }
+    if (typeof base.includeProfileIcons !== "boolean") {
+      base.includeProfileIcons = false;
+      prefMigrated = true;
+    }
     const hasValidThresholds =
       base.modelThresholds &&
-      typeof base.modelThresholds["danganguard-heavy"] === "number" &&
       typeof base.modelThresholds.danganguard === "number" &&
       typeof base.modelThresholds["danganguard-cpu"] === "number";
     if (base.calibrationVersion === CALIBRATION_VERSION && hasValidThresholds) {
@@ -302,20 +389,21 @@
   }
 
   globalThis.DG_CONFIG = {
-    DEFAULT_SERVER,
-    HEALTH_TIMEOUT_MS: 1500,
     MODEL_CACHE_NAME,
     MODEL_HF_REPO,
     MODEL_REMOTE_BASE_URL,
     GITHUB_REPO,
     GITHUB_RELEASES_URL,
+    GITHUB_ISSUES_URL,
     UPDATE_CHECK_URL,
     UPDATE_CHECK_TTL_MS,
+    REPORT_API_URL,
     DONATE_URL,
     DONATE_PROMPT_THRESHOLD,
     WEBGPU_PROBE_MAX_MS,
     CALIBRATION_VERSION,
     DR2_CAST_KEYWORDS,
+    DR2_JP_CAST_KEYWORDS,
     CHANGELOG,
     ENGINE_STATUS,
     MODELS,

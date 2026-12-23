@@ -2,8 +2,10 @@ const {
   DEFAULT_SETTINGS,
   ENGINE_STATUS,
   DR2_CAST_KEYWORDS,
+  DR2_JP_CAST_KEYWORDS,
   CHANGELOG,
   GITHUB_RELEASES_URL,
+  GITHUB_ISSUES_URL,
   DONATE_URL,
   DONATE_PROMPT_THRESHOLD,
   getModelSpec,
@@ -21,30 +23,25 @@ const TOGGLE_IDS = [
   "enabled",
   "blurTweetText",
   "keywordFilterEnabled",
+  "filterUsernames",
   "useDr2CastPreset",
+  "useDr2JpPreset",
   "showPresetThresholds",
   "showBadges",
   "hideWhileScanning",
   "includeVideoThumbs",
   "multiFrameVideo",
   "includeCardImages",
+  "includeProfileIcons",
 ];
 
 let currentSettings = { ...DEFAULT_SETTINGS };
 let currentModelId = "danganguard";
-let clearConfirmTimer = null;
-let clearConfirmArmed = false;
 
 const BROWSER_MODEL_HINTS = {
   auto: "Picks WebGPU when fast, otherwise falls back to multi-threaded CPU.",
   danganguard: "Runs in the browser on your GPU (~61 MB). Fast.",
   "danganguard-cpu": "Runs in the browser on your CPU (~31 MB). Smaller, slower.",
-};
-
-const LOCAL_SERVER_HINTS = {
-  browser: "Off. Runs entirely in your browser with no local server needed.",
-  auto: "Uses the local CUDA server at 127.0.0.1:8765 if running, else browser.",
-  local: "Requires the local CUDA server at 127.0.0.1:8765 (best accuracy).",
 };
 
 function formatMb(bytes) {
@@ -95,33 +92,19 @@ function renderDownloadProgress(progress) {
 function syncModelPickerUI() {
   const select = el("modelSelect");
   const hint = el("modelHint");
-  const localSelect = el("localServerSelect");
-  const localHint = el("localServerHint");
 
   const browserPref = ["danganguard", "danganguard-cpu"].includes(
     currentSettings.browserModelPreference
   )
     ? currentSettings.browserModelPreference
     : "auto";
-  const enginePref = ["browser", "auto", "local"].includes(currentSettings.enginePreference)
-    ? currentSettings.enginePreference
-    : "browser";
 
   if (select) {
     select.value = browserPref;
-    select.disabled = enginePref === "local";
+    select.disabled = false;
   }
   if (hint) {
-    hint.textContent =
-      enginePref === "local"
-        ? "Disabled while Local server only is selected under Advanced."
-        : BROWSER_MODEL_HINTS[browserPref] || BROWSER_MODEL_HINTS.auto;
-  }
-  if (localSelect) {
-    localSelect.value = enginePref;
-  }
-  if (localHint) {
-    localHint.textContent = LOCAL_SERVER_HINTS[enginePref] || LOCAL_SERVER_HINTS.browser;
+    hint.textContent = BROWSER_MODEL_HINTS[browserPref] || BROWSER_MODEL_HINTS.auto;
   }
 }
 
@@ -214,19 +197,27 @@ function syncThresholdUI() {
   renderPresets(currentModelId, preset, thr);
 }
 
-function renderDr2PresetPreview() {
-  const countEl = el("dr2PresetCount");
-  const listEl = el("dr2PresetList");
-  const keywords = Array.isArray(DR2_CAST_KEYWORDS) ? DR2_CAST_KEYWORDS : [];
-  if (countEl) countEl.textContent = String(keywords.length);
+function renderKeywordPresetPreview(keywords, countId, listId) {
+  const countEl = el(countId);
+  const listEl = el(listId);
+  const list = Array.isArray(keywords) ? keywords : [];
+  if (countEl) countEl.textContent = String(list.length);
   if (!listEl) return;
   listEl.textContent = "";
-  for (const kw of keywords) {
+  for (const kw of list) {
     const chip = document.createElement("span");
     chip.className = "badge badge-xs badge-ghost";
     chip.textContent = kw;
     listEl.appendChild(chip);
   }
+}
+
+function renderDr2PresetPreview() {
+  renderKeywordPresetPreview(DR2_CAST_KEYWORDS, "dr2PresetCount", "dr2PresetList");
+}
+
+function renderDr2JpPresetPreview() {
+  renderKeywordPresetPreview(DR2_JP_CAST_KEYWORDS, "dr2JpPresetCount", "dr2JpPresetList");
 }
 
 function renderCustomKeywords(keywords) {
@@ -501,13 +492,13 @@ function maybeShowOneTimeDonateModal() {
         stored.dr2g_blocked_stats && Number.isFinite(stored.dr2g_blocked_stats.totalBlocked)
           ? stored.dr2g_blocked_stats.totalBlocked
           : 0;
-      const threshold = Number.isFinite(DONATE_PROMPT_THRESHOLD) ? DONATE_PROMPT_THRESHOLD : 5;
+      const threshold = Number.isFinite(DONATE_PROMPT_THRESHOLD) ? DONATE_PROMPT_THRESHOLD : 10;
       if (total < threshold) return;
 
       const modal = el("donateModal");
       const textEl = el("donateModalText");
       if (textEl) {
-        textEl.textContent = `danganguard has shielded you from ${total} spoilers so far — 100% locally and for free. If it's been helpful, consider buying me a coffee!`;
+        textEl.textContent = `danganguard has hidden ${total} spoilers for you so far. If it's been helpful, consider buying me a coffee!`;
       }
       if (modal && typeof modal.showModal === "function" && !modal.open) {
         modal.showModal();
@@ -542,11 +533,13 @@ function loadSettings() {
         calibrationVersion: settings.calibrationVersion,
         threshold: settings.threshold,
         preset: settings.preset,
-        enginePreference: settings.enginePreference,
         browserModelPreference: settings.browserModelPreference,
         modelThresholds: settings.modelThresholds,
         modelPresets: settings.modelPresets,
         customKeywords: settings.customKeywords,
+        useDr2JpPreset: settings.useDr2JpPreset,
+        filterUsernames: settings.filterUsernames,
+        includeProfileIcons: settings.includeProfileIcons,
       });
     }
     applySettingsToUi(settings);
@@ -606,32 +599,6 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
         return;
       }
 
-      if (engine.status === ENGINE_STATUS.LOCAL_SERVER) {
-        const serverModelId =
-          (engine.health && engine.health.tier) || engine.activeModel || currentModelId;
-        modeEl.textContent = `Local · ${serverModelId}`;
-        modelEl.textContent = getModelSpec(serverModelId).label || serverModelId;
-        bannerEl.classList.add("hidden");
-        const d = engine.health;
-        if (d) {
-          const st = d.stats || {};
-          const frameLine =
-            (st.frames ?? 0) > 0
-              ? `\nFrames checked: ${st.frames}  Average: ${st.avg_frame_ms ?? 0} ms/frame`
-              : "";
-          statsEl.textContent =
-            `Model: ${getModelSpec(serverModelId).label || serverModelId}\n` +
-            `Device: ${d.device || "unknown"}\n` +
-            `Checkpoint: ${d.checkpoint}\n` +
-            `Images checked: ${st.images ?? 0}  From cache: ${st.cached ?? 0}\n` +
-            `Hidden: ${st.blocked ?? 0}  Errors: ${st.errors ?? 0}` +
-            frameLine;
-        } else {
-          statsEl.textContent = "Connected to the local server.";
-        }
-        return;
-      }
-
       if (engine.status === ENGINE_STATUS.BROWSER_MODE) {
         const runtime = engine.browserRuntime || "wasm";
         const runtimeLabel = runtime === "webgpu" ? "GPU" : runtime === "wasm" ? "CPU" : runtime;
@@ -659,15 +626,13 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
       modeEl.textContent = "Offline";
       modelEl.textContent = "None";
       bannerEl.classList.remove("hidden");
-      const isLocalOnly = engine.enginePreference === "local";
       if (offlineTextEl) {
-        offlineTextEl.textContent = isLocalOnly
-          ? "Local server at 127.0.0.1:8765 is not reachable."
-          : "Browser model failed to load. Check your connection or Engine status under Advanced.";
+        offlineTextEl.textContent =
+          "Browser model failed to load. Check your connection or Engine status under Advanced.";
       }
       statsEl.textContent =
         `Screening is unavailable.\n` +
-        `${engine.error || (isLocalOnly ? "Start the local server at 127.0.0.1:8765." : "Could not load browser model.")}`;
+        `${engine.error || "Could not load browser model."}`;
     }
   );
 }
@@ -682,12 +647,16 @@ if (GITHUB_RELEASES_URL) {
   if (el("openReleaseLink")) el("openReleaseLink").href = GITHUB_RELEASES_URL;
   if (el("changelogReleasesLink")) el("changelogReleasesLink").href = GITHUB_RELEASES_URL;
 }
+if (GITHUB_ISSUES_URL && el("reportBugLink")) {
+  el("reportBugLink").href = GITHUB_ISSUES_URL;
+}
 if (DONATE_URL) {
   if (el("donateLink")) el("donateLink").href = DONATE_URL;
   if (el("donateModalCta")) el("donateModalCta").href = DONATE_URL;
 }
 
 renderDr2PresetPreview();
+renderDr2JpPresetPreview();
 renderChangelog();
 loadSettings();
 for (const id of TOGGLE_IDS) {
@@ -710,16 +679,6 @@ el("modelSelect").addEventListener("change", () => {
   });
 });
 
-el("localServerSelect").addEventListener("change", () => {
-  const pref = el("localServerSelect").value;
-  if (!["browser", "auto", "local"].includes(pref)) return;
-  currentSettings.enginePreference = pref;
-  syncModelPickerUI();
-  chrome.storage.local.set({ enginePreference: pref }, () => {
-    refreshEngineStatus({ force: true, forceReinit: false });
-  });
-});
-
 el("retryEngineBtn").addEventListener("click", () => {
   refreshEngineStatus({ force: true, forceReinit: true });
 });
@@ -729,19 +688,19 @@ el("resetAdvanced").addEventListener("click", () => {
   const modelThresholds = { ...defaults.modelThresholds };
   const modelPresets = { ...defaults.modelPresets };
   const patch = {
-    enginePreference: defaults.enginePreference,
     showPresetThresholds: defaults.showPresetThresholds,
     showBadges: defaults.showBadges,
     badgeVerbosity: defaults.badgeVerbosity,
     includeVideoThumbs: defaults.includeVideoThumbs,
     includeCardImages: defaults.includeCardImages,
+    includeProfileIcons: defaults.includeProfileIcons,
     threshold: defaults.threshold,
     preset: defaults.preset,
     modelThresholds,
     modelPresets,
   };
   Object.assign(currentSettings, patch);
-  for (const id of ["showPresetThresholds", "showBadges", "includeVideoThumbs", "includeCardImages"]) {
+  for (const id of ["showPresetThresholds", "showBadges", "includeVideoThumbs", "includeCardImages", "includeProfileIcons"]) {
     el(id).checked = !!defaults[id];
   }
   el("badgeVerbosity").value =
@@ -844,63 +803,6 @@ el("donateModalCta").addEventListener("click", () => {
   if (donateModal && donateModal.open) donateModal.close();
 });
 
-function resetClearReportsConfirm() {
-  clearConfirmArmed = false;
-  if (clearConfirmTimer) {
-    clearTimeout(clearConfirmTimer);
-    clearConfirmTimer = null;
-  }
-  const clearBtn = el("clearReports");
-  if (clearBtn) clearBtn.textContent = "Clear reports";
-}
-
-function refreshReportsUi() {
-  chrome.storage.local.get({ dr2g_reports: [] }, (stored) => {
-    const reports = Array.isArray(stored.dr2g_reports) ? stored.dr2g_reports : [];
-    const n = reports.length;
-    const exportBtn = el("exportReports");
-    const clearBtn = el("clearReports");
-    if (exportBtn) {
-      exportBtn.textContent = `Export reports (${n})`;
-      exportBtn.disabled = n === 0;
-    }
-    if (clearBtn) {
-      clearBtn.disabled = n === 0;
-      if (n === 0) resetClearReportsConfirm();
-    }
-  });
-}
-
-el("exportReports").addEventListener("click", () => {
-  chrome.storage.local.get({ dr2g_reports: [] }, (stored) => {
-    const reports = Array.isArray(stored.dr2g_reports) ? stored.dr2g_reports : [];
-    if (reports.length === 0) return;
-    const jsonl = `${reports.map((r) => JSON.stringify(r)).join("\n")}\n`;
-    const blob = new Blob([jsonl], { type: "application/x-ndjson" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "danganguard_reports.jsonl";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
-});
-
-el("clearReports").addEventListener("click", () => {
-  if (!clearConfirmArmed) {
-    clearConfirmArmed = true;
-    el("clearReports").textContent = "Click again to clear";
-    clearConfirmTimer = setTimeout(resetClearReportsConfirm, 3000);
-    return;
-  }
-  resetClearReportsConfirm();
-  chrome.storage.local.set({ dr2g_reports: [] }, () => {
-    refreshReportsUi();
-  });
-});
-
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === "OFFSCREEN_PROGRESS" && msg.progress) {
     renderDownloadProgress(msg.progress);
@@ -909,9 +811,6 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes.dr2g_reports) {
-    refreshReportsUi();
-  }
   if (changes.dr2g_update_state && changes.dr2g_update_state.newValue) {
     renderUpdateState(changes.dr2g_update_state.newValue);
   }
@@ -933,7 +832,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
-refreshReportsUi();
 refreshEngineStatus({ force: true, forceReinit: false });
 checkUpdates(false);
 maybeShowOneTimeDonateModal();

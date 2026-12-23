@@ -1,31 +1,49 @@
 importScripts("config.js");
 
 const {
-  DEFAULT_SERVER,
-  HEALTH_TIMEOUT_MS,
   UPDATE_CHECK_URL,
   UPDATE_CHECK_TTL_MS,
+  REPORT_API_URL,
   ENGINE_STATUS,
   DEFAULT_SETTINGS,
-  getEffectiveThreshold,
   compareSemver,
   migrateSettings,
 } = globalThis.DG_CONFIG;
-const PROBE_CACHE_TTL_MS = 2000;
-const CLASSIFY_TIMEOUT_MS = 30000;
 const UPDATE_TIMEOUT_MS = 5000;
 const OFFSCREEN_PATH = "offscreen.html";
 const REPORTS_STORAGE_KEY = "dr2g_reports";
 const REPORTS_MAX_ITEMS = 500;
-const FEEDBACK_TIMEOUT_MS = 2500;
+const REPORT_API_TIMEOUT_MS = 6000;
 const UPDATE_STORAGE_KEY = "dr2g_update_state";
 const BLOCKED_STATS_KEY = "dr2g_blocked_stats";
 const BLOCKED_RECENT_KEYS_MAX = 200;
 
-let cachedProbe = null;
-let cachedProbeAt = 0;
 let creatingOffscreen = null;
 let blockedStatsChain = Promise.resolve();
+let latestDownloadProgress = null;
+const xTabIds = new Set();
+
+if (chrome.tabs && chrome.tabs.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    xTabIds.delete(tabId);
+  });
+}
+
+function broadcastDownloadProgress(progress) {
+  latestDownloadProgress = progress;
+  if (!chrome.tabs || !chrome.tabs.sendMessage) return;
+  for (const tabId of Array.from(xTabIds)) {
+    try {
+      chrome.tabs.sendMessage(tabId, { type: "DOWNLOAD_PROGRESS", progress }, () => {
+        if (chrome.runtime.lastError) {
+          xTabIds.delete(tabId);
+        }
+      });
+    } catch (_) {
+      xTabIds.delete(tabId);
+    }
+  }
+}
 
 async function getSettings() {
   const raw = await chrome.storage.local.get(DEFAULT_SETTINGS);
@@ -35,22 +53,16 @@ async function getSettings() {
       calibrationVersion: settings.calibrationVersion,
       threshold: settings.threshold,
       preset: settings.preset,
-      enginePreference: settings.enginePreference,
       browserModelPreference: settings.browserModelPreference,
       modelThresholds: settings.modelThresholds,
       modelPresets: settings.modelPresets,
       customKeywords: settings.customKeywords,
+      useDr2JpPreset: settings.useDr2JpPreset,
+      filterUsernames: settings.filterUsernames,
+      includeProfileIcons: settings.includeProfileIcons,
     });
   }
   return settings;
-}
-
-async function getServerUrl(storedUrl) {
-  if (typeof storedUrl === "string" && storedUrl.trim()) {
-    return storedUrl.trim().replace(/\/+$/, "");
-  }
-  const { serverUrl } = await chrome.storage.local.get({ serverUrl: DEFAULT_SERVER });
-  return (serverUrl || DEFAULT_SERVER).replace(/\/+$/, "");
 }
 
 async function fetchWithTimeout(url, options, timeoutMs) {
@@ -61,27 +73,6 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function probeLocalServer(force = false) {
-  const now = Date.now();
-  if (!force && cachedProbe && now - cachedProbeAt < PROBE_CACHE_TTL_MS) {
-    return cachedProbe;
-  }
-  const base = await getServerUrl();
-  try {
-    const res = await fetchWithTimeout(`${base}/health`, { method: "GET" }, HEALTH_TIMEOUT_MS);
-    if (!res.ok) {
-      cachedProbe = { online: false, health: null, error: `HTTP ${res.status}` };
-    } else {
-      const data = await res.json();
-      cachedProbe = { online: true, health: data, error: null };
-    }
-  } catch (err) {
-    cachedProbe = { online: false, health: null, error: String(err) };
-  }
-  cachedProbeAt = Date.now();
-  return cachedProbe;
 }
 
 async function hasOffscreenDocument() {
@@ -184,128 +175,43 @@ function isDownloadingPhase(downloadProgress) {
 }
 
 async function resolveEngineStatus({
-  force = false,
   forceReinit = false,
   initBrowser = true,
 } = {}) {
-  const { enginePreference } = await getSettings();
-  const pref = enginePreference || "browser";
-
-  if (pref === "browser") {
-    try {
-      const st = await getBrowserEngineStatus({ init: initBrowser, forceReinit });
-      if (st && st.ready) {
-        return {
-          status: ENGINE_STATUS.BROWSER_MODE,
-          activeModel: st.activeModel,
-          browserRuntime: st.runtime,
-          probeMs: st.probeMs,
-          crossOriginIsolated: !!st.crossOriginIsolated,
-          wasmThreads: st.wasmThreads ?? 1,
-          browserStats: st.stats,
-          downloadProgress: st.downloadProgress || null,
-          enginePreference: pref,
-          localOnline: false,
-          browserReady: true,
-          health: null,
-          error: null,
-        };
-      }
-      const downloading = !!(st && isDownloadingPhase(st.downloadProgress));
+  try {
+    const st = await getBrowserEngineStatus({ init: initBrowser, forceReinit });
+    if (st && st.ready) {
       return {
-        status: downloading ? ENGINE_STATUS.DOWNLOADING : ENGINE_STATUS.SERVER_OFF,
-        activeModel: (st && st.downloadProgress && st.downloadProgress.modelId) || "danganguard",
-        crossOriginIsolated: !!(st && st.crossOriginIsolated),
-        wasmThreads: (st && st.wasmThreads) ?? 1,
-        downloadProgress: (st && st.downloadProgress) || null,
-        enginePreference: pref,
-        localOnline: false,
-        browserReady: false,
-        health: null,
-        error: downloading ? null : (st && st.error) || "Browser model failed to initialize",
-      };
-    } catch (err) {
-      return {
-        status: ENGINE_STATUS.SERVER_OFF,
-        activeModel: "danganguard",
-        enginePreference: pref,
-        localOnline: false,
-        browserReady: false,
-        health: null,
-        error: String(err),
+        status: ENGINE_STATUS.BROWSER_MODE,
+        activeModel: st.activeModel,
+        browserRuntime: st.runtime,
+        probeMs: st.probeMs,
+        crossOriginIsolated: !!st.crossOriginIsolated,
+        wasmThreads: st.wasmThreads ?? 1,
+        browserStats: st.stats,
+        downloadProgress: st.downloadProgress || null,
+        browserReady: true,
+        error: null,
       };
     }
-  }
-
-  const probe = await probeLocalServer(force);
-  if (probe.online) {
+    const downloading = !!(st && isDownloadingPhase(st.downloadProgress));
     return {
-      status: ENGINE_STATUS.LOCAL_SERVER,
-      activeModel: "danganguard-heavy",
-      enginePreference: pref,
-      localOnline: true,
+      status: downloading ? ENGINE_STATUS.DOWNLOADING : ENGINE_STATUS.SERVER_OFF,
+      activeModel: (st && st.downloadProgress && st.downloadProgress.modelId) || "danganguard",
+      crossOriginIsolated: !!(st && st.crossOriginIsolated),
+      wasmThreads: (st && st.wasmThreads) ?? 1,
+      downloadProgress: (st && st.downloadProgress) || null,
       browserReady: false,
-      health: probe.health,
-      error: null,
+      error: downloading ? null : (st && st.error) || "Browser model failed to initialize",
+    };
+  } catch (err) {
+    return {
+      status: ENGINE_STATUS.SERVER_OFF,
+      activeModel: "danganguard",
+      browserReady: false,
+      error: String(err),
     };
   }
-
-  if (pref === "auto" && initBrowser) {
-    try {
-      const st = await getBrowserEngineStatus({ init: true, forceReinit });
-      if (st && st.ready) {
-        return {
-          status: ENGINE_STATUS.BROWSER_MODE,
-          activeModel: st.activeModel,
-          browserRuntime: st.runtime,
-          probeMs: st.probeMs,
-          crossOriginIsolated: !!st.crossOriginIsolated,
-          wasmThreads: st.wasmThreads ?? 1,
-          browserStats: st.stats,
-          downloadProgress: st.downloadProgress || null,
-          enginePreference: pref,
-          localOnline: false,
-          browserReady: true,
-          health: null,
-          error: null,
-        };
-      }
-      const downloading = !!(st && isDownloadingPhase(st.downloadProgress));
-      return {
-        status: downloading ? ENGINE_STATUS.DOWNLOADING : ENGINE_STATUS.SERVER_OFF,
-        activeModel:
-          (st && st.downloadProgress && st.downloadProgress.modelId) || "danganguard-heavy",
-        crossOriginIsolated: !!(st && st.crossOriginIsolated),
-        wasmThreads: (st && st.wasmThreads) ?? 1,
-        downloadProgress: (st && st.downloadProgress) || null,
-        enginePreference: pref,
-        localOnline: false,
-        browserReady: false,
-        health: null,
-        error: downloading ? null : (st && st.error) || probe.error,
-      };
-    } catch (err) {
-      return {
-        status: ENGINE_STATUS.SERVER_OFF,
-        activeModel: "danganguard-heavy",
-        enginePreference: pref,
-        localOnline: false,
-        browserReady: false,
-        health: null,
-        error: String(err),
-      };
-    }
-  }
-
-  return {
-    status: ENGINE_STATUS.SERVER_OFF,
-    activeModel: "danganguard-heavy",
-    enginePreference: pref,
-    localOnline: false,
-    browserReady: false,
-    health: null,
-    error: probe.error,
-  };
 }
 
 async function checkForUpdate({ force = false } = {}) {
@@ -436,8 +342,17 @@ function recordSpoilerBlocked(key) {
   return next;
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type || msg.target === "offscreen") return false;
+
+  if (sender && sender.tab && typeof sender.tab.id === "number") {
+    xTabIds.add(sender.tab.id);
+  }
+
+  if (msg.type === "OFFSCREEN_PROGRESS" && msg.progress) {
+    broadcastDownloadProgress(msg.progress);
+    return false;
+  }
 
   if (msg.type === "GET_ENGINE_STATUS") {
     resolveEngineStatus({
@@ -471,12 +386,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "HEALTH") {
-    resolveEngineStatus({ force: true })
+    resolveEngineStatus({ forceReinit: false })
       .then((engine) => {
         updateActionBadge(engine.status);
         sendResponse({
-          ok: engine.localOnline,
-          data: engine.health,
+          ok: engine.browserReady,
           engine,
           error: engine.error,
         });
@@ -492,88 +406,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const items = msg.items || [];
 
     (async () => {
-      const settings = await getSettings();
-      const pref = settings.enginePreference || "browser";
-
-      if (pref === "browser") {
-        try {
-          const data = await classifyWithBrowserEngine(items);
-          updateActionBadge(ENGINE_STATUS.BROWSER_MODE);
-          sendResponse({
-            ok: true,
-            data,
-            engineStatus: ENGINE_STATUS.BROWSER_MODE,
-            activeModel: data.activeModel,
-            runtime: data.runtime,
-          });
-        } catch (err) {
-          updateActionBadge(ENGINE_STATUS.SERVER_OFF);
-          sendResponse({
-            ok: false,
-            offline: true,
-            engineStatus: ENGINE_STATUS.SERVER_OFF,
-            error: String(err),
-          });
-        }
-        return;
-      }
-
-      const base = await getServerUrl(settings.serverUrl);
-      const localThreshold = getEffectiveThreshold(settings, "danganguard-heavy");
-
       try {
-        const res = await fetchWithTimeout(
-          `${base}/classify`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ items, threshold: localThreshold }),
-          },
-          CLASSIFY_TIMEOUT_MS
-        );
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const data = await res.json();
-        updateActionBadge(ENGINE_STATUS.LOCAL_SERVER);
-        cachedProbe = {
-          online: true,
-          health: cachedProbe ? cachedProbe.health : null,
-          error: null,
-        };
-        cachedProbeAt = Date.now();
+        const data = await classifyWithBrowserEngine(items);
+        updateActionBadge(ENGINE_STATUS.BROWSER_MODE);
         sendResponse({
           ok: true,
           data,
-          engineStatus: ENGINE_STATUS.LOCAL_SERVER,
-          activeModel: "danganguard-heavy",
+          engineStatus: ENGINE_STATUS.BROWSER_MODE,
+          activeModel: data.activeModel,
+          runtime: data.runtime,
         });
       } catch (err) {
-        cachedProbe = { online: false, health: null, error: String(err) };
-        cachedProbeAt = Date.now();
-        if (pref === "auto") {
-          try {
-            const data = await classifyWithBrowserEngine(items);
-            updateActionBadge(ENGINE_STATUS.BROWSER_MODE);
-            sendResponse({
-              ok: true,
-              data,
-              engineStatus: ENGINE_STATUS.BROWSER_MODE,
-              activeModel: data.activeModel,
-              runtime: data.runtime,
-            });
-            return;
-          } catch (browserErr) {
-            updateActionBadge(ENGINE_STATUS.SERVER_OFF);
-            sendResponse({
-              ok: false,
-              offline: true,
-              engineStatus: ENGINE_STATUS.SERVER_OFF,
-              error: String(browserErr),
-            });
-            return;
-          }
-        }
         updateActionBadge(ENGINE_STATUS.SERVER_OFF);
         sendResponse({
           ok: false,
@@ -588,14 +431,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "SUBMIT_REPORT") {
     submitReport(msg.payload)
-      .then((res) => sendResponse({ ok: true, ...res }))
+      .then((res) => sendResponse({ ...res, ok: res.ok !== false }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
 
   if (msg.type === "REMOVE_REPORT") {
     removeReport(msg.payload)
-      .then((res) => sendResponse({ ok: true, ...res }))
+      .then((res) => sendResponse({ ...res, ok: res.ok !== false }))
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
@@ -630,6 +473,39 @@ async function submitReport(payload) {
     ts: String(payload.ts || new Date().toISOString()),
   };
 
+  const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
+  const extVersion = (manifest && manifest.version) || "1.0.0";
+  const remoteReportBase = typeof REPORT_API_URL === "string" ? REPORT_API_URL.trim().replace(/\/+$/, "") : "";
+  let uploaded = false;
+  let uploadStatus = null;
+  if (remoteReportBase) {
+    try {
+      const res = await fetchWithTimeout(
+        `${remoteReportBase}/v1/report`,
+        {
+          method: "POST",
+          credentials: "omit",
+          headers: {
+            "Content-Type": "application/json",
+            "X-DG-Client": `danganguard-ext/${extVersion}`,
+          },
+          body: JSON.stringify({ ...report, ext_version: extVersion }),
+        },
+        REPORT_API_TIMEOUT_MS
+      );
+      uploadStatus = res.status;
+      if (!res.ok) {
+        const uploadError =
+          res.status === 429 ? "rate_limited" : res.status === 503 ? "busy" : `http_${res.status}`;
+        return { ok: false, uploaded: false, uploadStatus, uploadError };
+      }
+      uploaded = true;
+    } catch (err) {
+      console.warn("[danganguard] report upload failed:", err);
+      return { ok: false, uploaded: false, uploadStatus: null, uploadError: "unreachable" };
+    }
+  }
+
   const dedupKey = `${report.media_key}::${report.verdict}`;
   const stored = await chrome.storage.local.get({ [REPORTS_STORAGE_KEY]: [] });
   const existing = Array.isArray(stored[REPORTS_STORAGE_KEY]) ? stored[REPORTS_STORAGE_KEY] : [];
@@ -643,27 +519,7 @@ async function submitReport(payload) {
       : filtered;
   await chrome.storage.local.set({ [REPORTS_STORAGE_KEY]: capped });
 
-  let mirrored = false;
-  try {
-    const settings = await getSettings();
-    if ((settings.enginePreference || "browser") !== "browser" && cachedProbe && cachedProbe.online) {
-      const base = await getServerUrl(settings.serverUrl);
-      const res = await fetchWithTimeout(
-        `${base}/feedback`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(report),
-        },
-        FEEDBACK_TIMEOUT_MS
-      );
-      mirrored = res.ok;
-    }
-  } catch (_) {
-    // Silent fallback to chrome.storage.local when local server is offline or disabled.
-  }
-
-  return { count: capped.length, mirrored };
+  return { ok: true, count: capped.length, uploaded, uploadStatus };
 }
 
 async function removeReport(payload) {
@@ -673,6 +529,36 @@ async function removeReport(payload) {
   if (!mediaKey) {
     throw new Error("Invalid report key");
   }
+
+  const remoteReportBase = typeof REPORT_API_URL === "string" ? REPORT_API_URL.trim().replace(/\/+$/, "") : "";
+  if (remoteReportBase) {
+    try {
+      const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
+      const extVersion = (manifest && manifest.version) || "1.0.0";
+      const res = await fetchWithTimeout(
+        `${remoteReportBase}/v1/report`,
+        {
+          method: "DELETE",
+          credentials: "omit",
+          headers: {
+            "Content-Type": "application/json",
+            "X-DG-Client": `danganguard-ext/${extVersion}`,
+          },
+          body: JSON.stringify({ media_key: mediaKey, verdict }),
+        },
+        REPORT_API_TIMEOUT_MS
+      );
+      if (!res.ok) {
+        const uploadError =
+          res.status === 429 ? "rate_limited" : res.status === 503 ? "busy" : `http_${res.status}`;
+        return { ok: false, uploadStatus: res.status, uploadError };
+      }
+    } catch (err) {
+      console.warn("[danganguard] report delete failed:", err);
+      return { ok: false, uploadStatus: null, uploadError: "unreachable" };
+    }
+  }
+
   const stored = await chrome.storage.local.get({ [REPORTS_STORAGE_KEY]: [] });
   const existing = Array.isArray(stored[REPORTS_STORAGE_KEY]) ? stored[REPORTS_STORAGE_KEY] : [];
   const filtered = existing.filter((r) => {
@@ -681,5 +567,6 @@ async function removeReport(payload) {
     return false;
   });
   await chrome.storage.local.set({ [REPORTS_STORAGE_KEY]: filtered });
-  return { count: filtered.length };
+
+  return { ok: true, count: filtered.length };
 }
