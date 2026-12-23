@@ -1,0 +1,335 @@
+.dr2g-host-rel {
+  position: relative !important;
+}
+
+.dr2g-blur {
+  filter: blur(28px) brightness(0.5) !important;
+  transform: scale(1.04) !important;
+}
+
+.dr2g-pending-blur {
+  filter: blur(20px) brightness(0.6) !important;
+}
+
+.dr2g-video-locked {
+  position: relative !important;
+  overflow: hidden !important;
+}
+
+.dr2g-video-locked video,
+.dr2g-video-locked img {
+  filter: blur(28px) brightness(0.45) !important;
+  transform: scale(1.04) !important;
+}
+
+.dr2g-video-locked::after {
+  content: "" !important;
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 9990 !important;
+  background: rgba(0, 0, 0, 0.55) !important;
+  backdrop-filter: blur(24px) !important;
+  -webkit-backdrop-filter: blur(24px) !important;
+  pointer-events: auto !important;
+}
+
+.dr2g-controls {
+  position: absolute !important;
+  top: 8px !important;
+  left: 8px !important;
+  z-index: 9999 !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 5px !important;
+  pointer-events: none !important;
+}
+
+.dr2g-badge,
+.dr2g-subbtn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  appearance: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 999px !important;
+  background: rgba(17, 16, 20, 0.84) !important;
+  color: #f5f3f7 !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35) !important;
+  backdrop-filter: blur(10px) saturate(1.1) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.1) !important;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  font-variant-numeric: tabular-nums !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  letter-spacing: 0.01em !important;
+  white-space: nowrap !important;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease !important;
+}
+
+.dr2g-badge {
+  padding: 4px 9px !important;
+  font-size: 11px !important;
+  cursor: pointer !important;
+  pointer-events: auto !important;
+}
+
+.dr2g-badge:hover {
+  background: rgba(17, 16, 20, 0.94) !important;
+}
+
+.dr2g-badge:focus-visible,
+.dr2g-subbtn:focus-visible {
+  outline: 2px solid #ff007f !important;
+  outline-offset: 2px !important;
+}
+
+.dr2g-subbtn {
+  padding: 4px 9px !important;
+  font-size: 11px !important;
+  cursor: pointer !important;
+  pointer-events: auto !important;
+}
+
+.dr2g-subbtn:hover {
+  background: #1a1820 !important;
+}
+
+.dr2g-retry-btn {
+  border-color: transparent !important;
+  background: #facc15 !important;
+  color: #422006 !important;
+}
+
+.dr2g-retry-btn:hover {
+  border-color: transparent !important;
+  background: #fde047 !important;
+  color: #422006 !important;
+}
+
+.dr2g-trust-btn {
+  border-color: rgba(255, 0, 127, 0.65) !important;
+  background: rgba(17, 16, 20, 0.88) !important;
+  color: #ffb3d4 !important;
+}
+
+.dr2g-trust-btn:hover {
+  border-color: #ff007f !important;
+  background: #1a1820 !important;
+  color: #ffd6e8 !important;
+}
+
+.dr2g-report-btn {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  background: rgba(17, 16, 20, 0.84) !important;
+  color: #f5f3f7 !important;
+}
+
+.dr2g-report-btn:hover {
+  border-color: transparent !important;
+  background: #fb7185 !important;
+  color: #4c0519 !important;
+}
+
+.dr2g-report-btn.dr2g-reporting {
+  border-color: rgba(255, 0, 127, 0.65) !important;
+  color: #ffb3d4 !important;
+}
+
+.dr2g-report-btn.dr2g-reporting:hover {
+  border-color: #ff007f !important;
+  background: #1a1820 !important;
+  color: #ffd6e8 !important;
+}
+
+.dr2g-hidden {
+  display: none !important;
+}
+
+.dr2g-blocked {
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  background: #fb7185 !important;
+  color: #4c0519 !important;
+}
+
+.dr2g-blocked:hover {
+  border-color: rgba(255, 255, 255, 0.3) !important;
+  background: #fda4af !important;
+  color: #4c0519 !important;
+}
+
+.dr2g-revealed {
+  border-color: rgba(255, 0, 127, 0.65) !important;
+  background: rgba(17, 16, 20, 0.88) !important;
+  color: #ffb3d4 !important;
+}
+
+.dr2g-revealed:hover {
+  border-color: #ff007f !important;
+  background: #1a1820 !important;
+  color: #ffd6e8 !important;
+}
+
+.dr2g-allow {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  background: rgba(17, 16, 20, 0.84) !important;
+  color: #f5f3f7 !important;
+  font-size: 11px !important;
+  padding: 4px 9px !important;
+  cursor: default !important;
+}
+
+.dr2g-allow:hover {
+  background: rgba(17, 16, 20, 0.84) !important;
+}
+
+.dr2g-scan {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  background: rgba(17, 16, 20, 0.72) !important;
+  color: rgba(245, 243, 247, 0.72) !important;
+  font-size: 11px !important;
+  padding: 4px 9px !important;
+  cursor: default !important;
+}
+
+.dr2g-scan:hover {
+  background: rgba(17, 16, 20, 0.72) !important;
+}
+
+.dr2g-err {
+  border-color: transparent !important;
+  background: #facc15 !important;
+  color: #422006 !important;
+  font-size: 11px !important;
+  padding: 4px 9px !important;
+}
+
+.dr2g-err:hover {
+  border-color: transparent !important;
+  background: #fde047 !important;
+  color: #422006 !important;
+}
+
+/* Hover-only mode: hide badges and secondary actions until hovered or keyboard-focused. */
+.dr2g-badge-hover .dr2g-badge,
+.dr2g-badge-hover .dr2g-subbtn {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Always keep blocked & unchecked spoiler pills visible. */
+.dr2g-badge-hover .dr2g-badge.dr2g-blocked,
+.dr2g-badge-hover .dr2g-badge.dr2g-err {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.dr2g-badge-hover:hover .dr2g-badge,
+.dr2g-badge-hover:hover .dr2g-subbtn,
+.dr2g-badge-hover:has(:focus-visible) .dr2g-badge,
+.dr2g-badge-hover:has(:focus-visible) .dr2g-subbtn {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+
+.dr2g-tooltip {
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  max-width: min(18rem, calc(100vw - 16px)) !important;
+  padding: 6px 10px !important;
+  border-radius: 0.5rem !important;
+  background: #2b2736 !important;
+  color: #eae7f0 !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45) !important;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 1.4 !important;
+  letter-spacing: 0 !important;
+  text-align: left !important;
+  white-space: normal !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transform: translateY(2px) !important;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease,
+    visibility 0.15s ease !important;
+}
+
+.dr2g-tooltip-open {
+  opacity: 1 !important;
+  visibility: visible !important;
+  transform: translateY(0) !important;
+}
+
+.dr2g-toast {
+  position: fixed !important;
+  left: 50% !important;
+  bottom: 24px !important;
+  transform: translateX(-50%) !important;
+  z-index: 2147483647 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 8px 14px !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 999px !important;
+  background: rgba(17, 16, 20, 0.94) !important;
+  color: #f5f3f7 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45) !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  letter-spacing: 0.01em !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+}
+
+/* Tweet text blur when flagged by AI media detection or keyword filter */
+.dr2g-text-blur {
+  filter: blur(7px) !important;
+  user-select: none !important;
+  cursor: pointer !important;
+  transition: filter 0.15s ease !important;
+}
+
+.dr2g-text-blur:hover {
+  filter: blur(5px) !important;
+}
+
+/* Whole-tweet immediate blur for keyword-filtered posts */
+.dr2g-tweet-host {
+  position: relative !important;
+}
+
+.dr2g-tweet-keyword-blocked > :not(.dr2g-tweet-controls) {
+  filter: blur(14px) brightness(0.55) !important;
+  user-select: none !important;
+  pointer-events: none !important;
+}
+
+.dr2g-tweet-controls {
+  position: absolute !important;
+  top: 10px !important;
+  left: 12px !important;
+  z-index: 9998 !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  pointer-events: none !important;
+}
+
+.dr2g-tweet-controls-revealed {
+  position: static !important;
+  padding: 6px 12px 0 12px !important;
+}

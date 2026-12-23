@@ -1,0 +1,4 @@
+extension/models/
+*.zip
+.DS_Store
+Thumbs.db

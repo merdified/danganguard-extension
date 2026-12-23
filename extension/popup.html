@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en" data-theme="danganguard">
+  <head>
+    <meta charset="utf-8" />
+    <title>danganguard - X spoiler guard</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body class="w-[360px] bg-base-100 p-4 text-base-content antialiased">
+    <div class="flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <img src="icons/icon32.png" alt="" width="20" height="20" class="rounded shrink-0" />
+          <span class="text-sm font-bold tracking-tight truncate">danganguard</span>
+          <button
+            id="extVersion"
+            type="button"
+            class="badge badge-xs badge-ghost font-mono cursor-pointer hover:badge-primary transition-colors"
+            title="View changelog"
+          >v1.0.0</button>
+        </div>
+        <span id="engineMode" class="badge badge-sm badge-ghost shrink-0">Detecting…</span>
+        <span id="engineModel" class="sr-only">Detecting…</span>
+      </div>
+
+      <label class="flex items-center justify-between gap-4 pb-3 border-b border-base-300 cursor-pointer">
+        <span class="text-base font-semibold leading-tight">Screen for spoilers on X</span>
+        <input type="checkbox" id="enabled" class="toggle toggle-primary" />
+      </label>
+
+      <div id="updateBanner" role="status" class="alert alert-info alert-soft px-3 py-2 text-xs leading-snug hidden">
+        <span id="updateBannerText" class="flex-1">Update available.</span>
+        <button id="updateBannerBtn" type="button" class="btn btn-xs btn-info btn-soft">View</button>
+      </div>
+
+      <div id="downloadBanner" class="flex flex-col gap-1.5 rounded-box border border-base-300 bg-base-200/70 px-3 py-2.5 hidden">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span id="downloadLabel" class="font-medium truncate">Downloading model…</span>
+          <span id="downloadPct" class="font-mono tabular-nums text-base-content/70 shrink-0">0%</span>
+        </div>
+        <progress id="downloadBar" class="progress progress-primary w-full h-1.5" value="0" max="100"></progress>
+      </div>
+
+      <div id="offlineBanner" role="alert" class="alert alert-error alert-soft px-3 py-2 text-xs leading-snug hidden">
+        <span id="offlineText" class="flex-1">Screening is unavailable. Check Engine status under Advanced.</span>
+        <button id="retryEngineBtn" type="button" class="btn btn-xs btn-ghost">Retry</button>
+      </div>
+
+      <div class="tabs tabs-lift tabs-sm">
+        <input type="radio" name="danganguard-tabs" autocomplete="off" class="tab" aria-label="General" checked />
+        <div class="tab-content bg-base-100 border-base-300 p-4">
+          <div class="flex flex-col gap-4">
+            <div class="flex flex-col gap-3">
+              <label class="flex items-start justify-between gap-3 cursor-pointer">
+                <span class="flex flex-col gap-0.5">
+                  <span class="text-sm leading-snug">Blur tweet text on spoilers</span>
+                  <span class="text-xs text-base-content/55">Also blurs post text on flagged media or keywords</span>
+                </span>
+                <input type="checkbox" id="blurTweetText" class="toggle mt-0.5" />
+              </label>
+              <label class="flex items-start justify-between gap-3 cursor-pointer">
+                <span class="flex flex-col gap-0.5">
+                  <span class="text-sm leading-snug">Check multiple video frames</span>
+                  <span class="text-xs text-base-content/55">Slower, more accurate</span>
+                </span>
+                <input type="checkbox" id="multiFrameVideo" class="toggle mt-0.5" />
+              </label>
+              <label class="flex items-center justify-between gap-3 cursor-pointer">
+                <span class="text-sm leading-snug">Hide media while checking</span>
+                <input type="checkbox" id="hideWhileScanning" class="toggle" />
+              </label>
+            </div>
+
+            <div class="flex flex-col gap-2 border-t border-base-300 pt-4">
+              <span class="text-sm leading-snug">Sensitivity</span>
+              <div id="presetBar" class="join w-full"></div>
+              <p class="text-xs text-base-content/55">Balanced is recommended.</p>
+            </div>
+
+            <div class="flex flex-col gap-1.5 border-t border-base-300 pt-4">
+              <label for="modelSelect" class="text-sm leading-snug">Browser model</label>
+              <select id="modelSelect" aria-describedby="modelHint" class="select select-sm w-full">
+                <option value="auto">Automatic (GPU if fast, else CPU)</option>
+                <option value="danganguard">Browser GPU · danganguard</option>
+                <option value="danganguard-cpu">Browser CPU · danganguard-cpu</option>
+              </select>
+              <p id="modelHint" class="text-xs text-base-content/55">Picks WebGPU when fast, otherwise falls back to multi-threaded CPU.</p>
+            </div>
+          </div>
+        </div>
+
+        <input type="radio" name="danganguard-tabs" autocomplete="off" class="tab" aria-label="Keywords" />
+        <div class="tab-content bg-base-100 border-base-300 p-4">
+          <div class="flex flex-col gap-3.5">
+            <label class="flex items-start justify-between gap-3 cursor-pointer">
+              <span class="flex flex-col gap-0.5">
+                <span class="text-sm font-semibold leading-snug">Instant keyword filter</span>
+                <span class="text-xs text-base-content/55">Immediately blurs matching posts (text + media)</span>
+              </span>
+              <input type="checkbox" id="keywordFilterEnabled" class="toggle toggle-primary mt-0.5" />
+            </label>
+
+            <div class="flex flex-col gap-2 border-t border-base-300 pt-3">
+              <label class="flex items-start justify-between gap-3 cursor-pointer">
+                <span class="flex flex-col gap-0.5">
+                  <span class="flex items-center gap-1.5 text-sm leading-snug">
+                    <span>DR2 &amp; 2x2 cast preset</span>
+                    <span id="dr2PresetCount" class="badge badge-xs badge-ghost font-mono">0</span>
+                  </span>
+                  <span class="text-xs text-base-content/55">All 16 DR2 students, Sakutaro Higashi &amp; game terms</span>
+                </span>
+                <input type="checkbox" id="useDr2CastPreset" class="toggle toggle-sm mt-0.5" />
+              </label>
+
+              <details class="collapse collapse-arrow rounded-box border border-base-300 bg-base-200/40">
+                <summary class="collapse-title min-h-0 px-3 py-2 text-xs text-base-content/75">View built-in cast &amp; terms</summary>
+                <div class="collapse-content px-3 pb-2.5">
+                  <div id="dr2PresetList" class="flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-1"></div>
+                </div>
+              </details>
+            </div>
+
+            <div class="flex flex-col gap-2 border-t border-base-300 pt-3">
+              <div class="flex items-center gap-2">
+                <h2 class="text-sm font-semibold">Custom keywords</h2>
+                <span id="customKeywordSummary" class="badge badge-sm badge-ghost">0</span>
+              </div>
+              <div class="join w-full">
+                <input
+                  type="text"
+                  id="keywordInput"
+                  placeholder="word or phrase (comma-separated)"
+                  aria-label="Custom spoiler keyword"
+                  class="input input-sm join-item flex-1 min-w-0"
+                />
+                <button id="addKeywordBtn" type="button" class="btn btn-sm join-item">Add</button>
+              </div>
+              <div id="customKeywordList" class="flex flex-col max-h-36 overflow-y-auto"></div>
+            </div>
+          </div>
+        </div>
+
+        <input type="radio" name="danganguard-tabs" autocomplete="off" class="tab" aria-label="Trusted" />
+        <div class="tab-content bg-base-100 border-base-300 p-4">
+          <div class="flex flex-col gap-3">
+            <div class="flex flex-col gap-1">
+              <div class="flex items-center gap-2">
+                <h2 class="text-sm font-semibold">Trusted accounts</h2>
+                <span id="trustedSummary" class="badge badge-sm badge-ghost">0</span>
+              </div>
+              <p class="text-xs leading-relaxed text-base-content/55">Posts and media from these accounts are never hidden.</p>
+            </div>
+            <div class="join w-full">
+              <input type="text" id="handleInput" placeholder="@username" aria-label="Trusted account handle" class="input input-sm join-item flex-1 min-w-0" />
+              <button id="addHandleBtn" type="button" class="btn btn-sm join-item">Add</button>
+            </div>
+            <div id="trustedList" class="flex flex-col"></div>
+          </div>
+        </div>
+
+        <input type="radio" name="danganguard-tabs" autocomplete="off" class="tab" aria-label="Advanced" />
+        <div class="tab-content bg-base-100 border-base-300 p-4">
+          <div class="flex flex-col gap-4">
+            <div class="flex flex-col gap-3">
+              <div class="flex flex-col gap-1.5">
+                <label for="localServerSelect" class="text-sm leading-snug">Local server (danganguard-heavy)</label>
+                <select id="localServerSelect" aria-describedby="localServerHint" class="select select-sm w-full">
+                  <option value="browser">Off (browser only)</option>
+                  <option value="auto">Auto (use if running)</option>
+                  <option value="local">Local server only</option>
+                </select>
+                <p id="localServerHint" class="text-xs text-base-content/55">Optional local CUDA server at 127.0.0.1:8765 for highest accuracy.</p>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <label for="threshold" class="text-sm leading-snug">Custom threshold</label>
+                <input type="number" id="threshold" inputmode="decimal" min="0" max="1" step="0.0001" value="0.5903" aria-describedby="thresholdHint" class="input input-sm w-full font-mono tabular-nums" />
+                <p id="thresholdHint" class="text-xs text-base-content/55">0 to 1. Lower values hide more.</p>
+              </div>
+
+              <div class="flex items-center justify-between gap-3">
+                <label for="badgeVerbosity" class="flex flex-col gap-0.5 cursor-pointer">
+                  <span class="text-sm leading-snug">Badge detail</span>
+                  <span class="text-xs text-base-content/55">Scores and timings in tooltips</span>
+                </label>
+                <select id="badgeVerbosity" class="select select-sm w-28 shrink-0">
+                  <option value="simple">Simple</option>
+                  <option value="detailed">Detailed</option>
+                </select>
+              </div>
+
+              <div class="flex flex-col gap-3">
+                <label class="flex items-start justify-between gap-3 cursor-pointer">
+                  <span class="flex flex-col gap-0.5">
+                    <span class="text-sm leading-snug">Show thresholds on presets</span>
+                    <span class="text-xs text-base-content/55">Displays numeric values on Strict / Balanced / Relaxed buttons</span>
+                  </span>
+                  <input type="checkbox" id="showPresetThresholds" class="toggle mt-0.5" />
+                </label>
+                <label class="flex items-start justify-between gap-3 cursor-pointer">
+                  <span class="flex flex-col gap-0.5">
+                    <span class="text-sm leading-snug">Always show score badges</span>
+                    <span class="text-xs text-base-content/55">Otherwise on hover (blocked badges stay visible)</span>
+                  </span>
+                  <input type="checkbox" id="showBadges" class="toggle mt-0.5" />
+                </label>
+                <label class="flex items-start justify-between gap-3 cursor-pointer">
+                  <span class="flex flex-col gap-0.5">
+                    <span class="text-sm leading-snug">Check video and GIF thumbnails</span>
+                    <span class="text-xs text-base-content/55">Also checks video and GIF previews</span>
+                  </span>
+                  <input type="checkbox" id="includeVideoThumbs" class="toggle mt-0.5" />
+                </label>
+                <label class="flex items-start justify-between gap-3 cursor-pointer">
+                  <span class="flex flex-col gap-0.5">
+                    <span class="text-sm leading-snug">Check link preview images</span>
+                    <span class="text-xs text-base-content/55">Also checks link preview cards</span>
+                  </span>
+                  <input type="checkbox" id="includeCardImages" class="toggle mt-0.5" />
+                </label>
+              </div>
+
+              <button id="resetAdvanced" type="button" class="btn btn-ghost btn-sm self-start">Reset advanced settings</button>
+            </div>
+
+            <div class="flex flex-col gap-2 border-t border-base-300 pt-4">
+              <span class="text-sm leading-snug">Reports</span>
+              <div class="flex flex-wrap gap-2">
+                <button id="exportReports" type="button" class="btn btn-sm" disabled>Export reports (0)</button>
+                <button id="clearReports" type="button" class="btn btn-ghost btn-sm text-error" disabled>Clear reports</button>
+              </div>
+              <p class="text-xs text-base-content/55">Saved locally. Export JSONL to attach to a GitHub issue.</p>
+            </div>
+
+            <details class="collapse collapse-plus rounded-box border border-base-300 bg-base-200/40">
+              <summary class="collapse-title min-h-0 px-3 py-2.5 text-sm">Engine status</summary>
+              <div class="collapse-content flex flex-col gap-2 px-3">
+                <div id="stats" class="font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-base-content/65" aria-label="Engine status">Checking engine status…</div>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+
+      <footer class="flex items-center justify-between gap-2 pt-2 border-t border-base-300">
+        <div class="flex items-center gap-1">
+          <button id="openUpdateBtn" type="button" class="btn btn-ghost btn-xs font-normal text-base-content/75">
+            <span id="updateDot" class="status status-info hidden"></span>
+            <span>Update</span>
+          </button>
+          <button id="openChangelogBtn" type="button" class="btn btn-ghost btn-xs font-normal text-base-content/75">
+            Changelog
+          </button>
+        </div>
+        <a
+          id="donateLink"
+          href="https://buymeacoffee.com/merdified"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-xs btn-soft btn-primary gap-1"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+            <path d="m9.653 16.915-.005-.003-.019-.01a20.759 20.759 0 0 1-1.162-.682 22.045 22.045 0 0 1-2.582-1.9C4.045 12.733 2 10.352 2 7.5a4.5 4.5 0 0 1 8-2.828A4.5 4.5 0 0 1 18 7.5c0 2.852-2.044 5.233-3.885 6.82a22.049 22.049 0 0 1-3.744 2.582l-.019.01-.005.003h-.002a.739.739 0 0 1-.69.001l-.002-.001Z" />
+          </svg>
+          <span>Donate</span>
+        </a>
+      </footer>
+    </div>
+
+    <!-- Update Modal -->
+    <dialog id="updateModal" class="modal">
+      <div class="modal-box max-w-[330px] p-4 border border-base-300 bg-base-100">
+        <div class="flex items-center justify-between gap-2 pb-2 border-b border-base-300">
+          <h3 class="text-sm font-bold">Updates</h3>
+          <span id="updateStatusBadge" class="badge badge-xs badge-ghost">Checking…</span>
+        </div>
+        <div class="flex flex-col gap-2.5 py-3 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-base-content/65">Installed version</span>
+            <span id="updateCurrentVer" class="font-mono font-semibold">v1.0.0</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-base-content/65">Latest version</span>
+            <span id="updateLatestVer" class="font-mono">—</span>
+          </div>
+          <p id="updateSummaryText" class="text-base-content/75 leading-relaxed">Checking for updates…</p>
+          <ul id="updateNotesList" class="list-disc pl-4 flex flex-col gap-1 text-base-content/70 hidden"></ul>
+          <p id="updateCheckedAt" class="text-[11px] text-base-content/50"></p>
+        </div>
+        <div class="modal-action mt-1">
+          <button id="checkUpdateNowBtn" type="button" class="btn btn-xs btn-ghost">Check now</button>
+          <a
+            id="openReleaseLink"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-xs btn-primary hidden"
+          >Get update</a>
+          <form method="dialog">
+            <button class="btn btn-xs">Close</button>
+          </form>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button>close</button>
+      </form>
+    </dialog>
+
+    <!-- Changelog Modal -->
+    <dialog id="changelogModal" class="modal">
+      <div class="modal-box max-w-[330px] p-4 border border-base-300 bg-base-100">
+        <div class="flex items-center justify-between gap-2 pb-2 border-b border-base-300">
+          <h3 class="text-sm font-bold">Changelog</h3>
+          <span id="changelogVersionBadge" class="badge badge-xs badge-primary badge-soft font-mono">v1.0.0</span>
+        </div>
+        <div id="changelogBody" class="flex flex-col gap-3 py-3 max-h-64 overflow-y-auto text-xs"></div>
+        <div class="modal-action mt-1">
+          <a
+            id="changelogReleasesLink"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-xs btn-ghost"
+          >GitHub Releases</a>
+          <form method="dialog">
+            <button class="btn btn-xs">Close</button>
+          </form>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button>close</button>
+      </form>
+    </dialog>
+
+
+    <!-- One-Time Donate Modal (triggers once after 5 blocked spoilers) -->
+    <dialog id="donateModal" class="modal">
+      <div class="modal-box max-w-[330px] p-4 border border-primary/40 bg-base-100">
+        <div class="flex items-center gap-2 pb-2">
+          <span class="badge badge-sm badge-primary badge-soft gap-1">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-3.5 h-3.5" aria-hidden="true">
+              <path d="m9.653 16.915-.005-.003-.019-.01a20.759 20.759 0 0 1-1.162-.682 22.045 22.045 0 0 1-2.582-1.9C4.045 12.733 2 10.352 2 7.5a4.5 4.5 0 0 1 8-2.828A4.5 4.5 0 0 1 18 7.5c0 2.852-2.044 5.233-3.885 6.82a22.049 22.049 0 0 1-3.744 2.582l-.019.01-.005.003h-.002a.739.739 0 0 1-.69.001l-.002-.001Z" />
+            </svg>
+            Support danganguard
+          </span>
+        </div>
+        <h3 class="text-sm font-bold leading-snug">Enjoying a spoiler-free feed?</h3>
+        <p id="donateModalText" class="py-2 text-xs leading-relaxed text-base-content/75">
+          danganguard has shielded you from 5+ spoilers so far — 100% locally and for free. If it's been helpful, consider buying me a coffee!
+        </p>
+        <p class="text-[11px] text-base-content/50">This message will only appear once.</p>
+        <div class="modal-action mt-3 flex items-center justify-end gap-2">
+          <button id="donateLaterBtn" type="button" class="btn btn-xs btn-ghost">Maybe later</button>
+          <a
+            id="donateModalCta"
+            href="https://buymeacoffee.com/merdified"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-xs btn-primary"
+          >Buy me a coffee</a>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button>close</button>
+      </form>
+    </dialog>
+
+    <script src="config.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
