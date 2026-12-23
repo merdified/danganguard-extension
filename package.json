@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "build:popup-css": "tailwindcss -i ./scripts/popup.tailwind.css -o ./extension/popup.css --minify",
-    "sync:ort": "node scripts/sync_ort_vendor.mjs"
+    "sync:ort": "node scripts/sync_ort_vendor.mjs",
+    "pack": "node scripts/pack_zip.mjs"
   },
   "dependencies": {
     "onnxruntime-web": "1.31.1"

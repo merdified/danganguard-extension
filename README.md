@@ -18,9 +18,8 @@ This browser extension blurs Danganronpa spoiler images, videos, GIFs, and keywo
 Works on Chrome and Chromium-based browsers like Edge, Brave, and Helium. Firefox and Safari aren't supported yet.
 
 1. Download the `.zip` from [GitHub Releases](https://github.com/merdified/danganguard-extension/releases/latest) (don't use GitHub's `Code → Download ZIP` button).
-2. Unzip it somewhere permanent on your computer.
-3. Open your browser's extensions page (`chrome://extensions`, `edge://extensions`, `brave://extensions`, `helium://extensions`, etc.) and turn on **Developer mode** in the top right.
-4. Click **Load unpacked** and pick the extracted folder containing `manifest.json`.
+2. Open your browser's extensions page (`chrome://extensions`, `edge://extensions`, `brave://extensions`, `helium://extensions`, etc.) and turn on **Developer mode** in the top right.
+3. Drag and drop the `.zip` onto the extensions page (or unzip it somewhere permanent and click **Load unpacked** on the extracted folder containing `manifest.json`).
 
 Chrome Web Store and Edge Add-ons listings are planned.
 
