@@ -84,7 +84,7 @@
 
 .dr2g-badge:focus-visible,
 .dr2g-subbtn:focus-visible {
-  outline: 2px solid #ff007f !important;
+  outline: 2px solid #ff00e5 !important;
   outline-offset: 2px !important;
 }
 
@@ -112,15 +112,15 @@
 }
 
 .dr2g-trust-btn {
-  border-color: rgba(255, 0, 127, 0.65) !important;
+  border-color: rgba(255, 0, 229, 0.65) !important;
   background: rgba(17, 16, 20, 0.88) !important;
-  color: #ffb3d4 !important;
+  color: #f5b8ff !important;
 }
 
 .dr2g-trust-btn:hover {
-  border-color: #ff007f !important;
+  border-color: #ff00e5 !important;
   background: #1a1820 !important;
-  color: #ffd6e8 !important;
+  color: #fbe0ff !important;
 }
 
 .dr2g-report-btn {
@@ -131,19 +131,19 @@
 
 .dr2g-report-btn:hover {
   border-color: transparent !important;
-  background: #fb7185 !important;
-  color: #4c0519 !important;
+  background: #ff00e5 !important;
+  color: #140012 !important;
 }
 
 .dr2g-report-btn.dr2g-reporting {
-  border-color: rgba(255, 0, 127, 0.65) !important;
-  color: #ffb3d4 !important;
+  border-color: rgba(255, 0, 229, 0.65) !important;
+  color: #f5b8ff !important;
 }
 
 .dr2g-report-btn.dr2g-reporting:hover {
-  border-color: #ff007f !important;
+  border-color: #ff00e5 !important;
   background: #1a1820 !important;
-  color: #ffd6e8 !important;
+  color: #fbe0ff !important;
 }
 
 .dr2g-hidden {
@@ -151,27 +151,27 @@
 }
 
 .dr2g-blocked {
-  border-color: rgba(255, 255, 255, 0.22) !important;
-  background: #fb7185 !important;
-  color: #4c0519 !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  background: #ff00e5 !important;
+  color: #140012 !important;
 }
 
 .dr2g-blocked:hover {
   border-color: rgba(255, 255, 255, 0.3) !important;
-  background: #fda4af !important;
-  color: #4c0519 !important;
+  background: #ff4dec !important;
+  color: #140012 !important;
 }
 
 .dr2g-revealed {
-  border-color: rgba(255, 0, 127, 0.65) !important;
+  border-color: rgba(255, 0, 229, 0.65) !important;
   background: rgba(17, 16, 20, 0.88) !important;
-  color: #ffb3d4 !important;
+  color: #f5b8ff !important;
 }
 
 .dr2g-revealed:hover {
-  border-color: #ff007f !important;
+  border-color: #ff00e5 !important;
   background: #1a1820 !important;
-  color: #ffd6e8 !important;
+  color: #fbe0ff !important;
 }
 
 .dr2g-allow {
@@ -412,9 +412,9 @@
   min-width: 240px !important;
   max-width: min(320px, calc(100vw - 32px)) !important;
   padding: 10px 12px !important;
-  border: 1px solid #2a2733 !important;
+  border: 1px solid #332f42 !important;
   border-radius: 0.5rem !important;
-  background: #111014 !important;
+  background: #0e0d12 !important;
   color: #f5f3f7 !important;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48) !important;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
@@ -442,14 +442,14 @@
   width: 100% !important;
   height: 5px !important;
   border-radius: 999px !important;
-  background: #2a2733 !important;
+  background: #332f42 !important;
   overflow: hidden !important;
 }
 
 .dr2g-dl-fill {
   height: 100% !important;
   border-radius: 999px !important;
-  background: #ff007f !important;
+  background: #ff00e5 !important;
   transition: width 0.15s ease !important;
 }
 

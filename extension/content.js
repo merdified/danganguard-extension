@@ -447,8 +447,8 @@
       setTooltip(
         kst.badge,
         showDetails
-          ? `Blocked immediately by keyword "${kw}". Click to show.`
-          : "Matched filtered spoiler keyword. Click to show."
+          ? `Blocked by keyword "${kw}". Click to show.`
+          : "Matched a filtered keyword. Click to show."
       );
       article.querySelectorAll("video").forEach((v) => {
         if (!v.paused) v.pause();
@@ -466,7 +466,7 @@
     if (kst.trustBtn) {
       if (kst.handle) {
         kst.trustBtn.textContent = `Trust @${kst.handle}`;
-        setTooltip(kst.trustBtn, `Don't filter posts from @${kst.handle}`);
+        setTooltip(kst.trustBtn, `Don't filter posts from @${kst.handle}.`);
         kst.trustBtn.classList.remove("dr2g-hidden");
       } else {
         kst.trustBtn.classList.add("dr2g-hidden");
@@ -660,7 +660,7 @@
         sst.badge,
         showDetails
           ? `Blocked by keyword "${kw}". Click to show.`
-          : "Matched filtered spoiler keyword. Click to show."
+          : "Matched a filtered keyword. Click to show."
       );
       recordSpoilerBlocked(`sidebar:${kw}:${(sst.textSig || "").slice(0, 48)}`);
     } else {
@@ -1239,8 +1239,12 @@
   function mediaKeyFromUrl(urlStr) {
     try {
       const u = new URL(urlStr);
-      // Normalize away ?name=large/small/medium so duplicate views share the same cache entry
-      return `${u.origin}${u.pathname}`;
+      let path = u.pathname;
+      if (u.hostname === "pbs.twimg.com" && path.startsWith("/profile_images/")) {
+        path = path.replace(/_(normal|bigger|mini|200x200|400x400)(\.[a-z0-9]+)$/i, "_400x400$2");
+      }
+      // Normalize away ?name=large/small/medium and avatar size suffixes so duplicate views share the same cache entry
+      return `${u.origin}${path}`;
     } catch {
       return urlStr.split("?")[0];
     }
@@ -1452,7 +1456,7 @@
     retryBtn.type = "button";
     retryBtn.className = "dr2g-subbtn dr2g-retry-btn dr2g-hidden";
     retryBtn.textContent = "Retry";
-    setTooltip(retryBtn, "Check video frames again");
+    setTooltip(retryBtn, "Check video frames again.");
     retryBtn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1475,7 +1479,7 @@
     reportFpBtn.type = "button";
     reportFpBtn.className = "dr2g-subbtn dr2g-report-btn dr2g-hidden";
     reportFpBtn.textContent = "Not a spoiler";
-    setTooltip(reportFpBtn, "Report that this is not a spoiler");
+    setTooltip(reportFpBtn, "Report that this isn't a spoiler.");
     reportFpBtn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1486,7 +1490,7 @@
     reportFnBtn.type = "button";
     reportFnBtn.className = "dr2g-subbtn dr2g-report-btn dr2g-hidden";
     reportFnBtn.textContent = "Missed spoiler";
-    setTooltip(reportFnBtn, "Report a missed spoiler");
+    setTooltip(reportFnBtn, "Report a missed spoiler.");
     reportFnBtn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1540,10 +1544,10 @@
     setTooltip(
       btn,
       reported
-        ? "Remove this report"
+        ? "Remove this report."
         : verdict === "fp"
-          ? "Report that this is not a spoiler"
-          : "Report a missed spoiler"
+          ? "Report that this isn't a spoiler."
+          : "Report a missed spoiler."
     );
   }
 
@@ -1559,7 +1563,7 @@
     if (st.trustBtn) {
       if (showTrust && st.handle) {
         st.trustBtn.textContent = `Trust @${st.handle}`;
-        setTooltip(st.trustBtn, `Don't check media from @${st.handle}`);
+        setTooltip(st.trustBtn, `Don't check media from @${st.handle}.`);
         st.trustBtn.classList.remove("dr2g-hidden");
       } else {
         st.trustBtn.classList.add("dr2g-hidden");
@@ -1601,13 +1605,13 @@
 
   function formatReportError(resp, actionLabel) {
     if (resp && (resp.uploadStatus === 429 || resp.uploadError === "rate_limited")) {
-      return "Report limit reached — try again later";
+      return "Report limit reached. Try again later.";
     }
     if (resp && (resp.uploadStatus === 503 || resp.uploadError === "busy")) {
-      return "Report server is busy — try again later";
+      return "Report server is busy. Try again later.";
     }
     if (resp && resp.uploadError === "unreachable") {
-      return "Could not reach report server (blocked or offline)";
+      return "Couldn't reach report server. Check your connection.";
     }
     if (resp && resp.uploadStatus) {
       return `${actionLabel} failed (HTTP ${resp.uploadStatus})`;
@@ -1760,7 +1764,7 @@
           showDetails
             ? `danganguard error: ${st.error}`
             : st.serverOff
-              ? "Screening is offline. Open the danganguard popup for details."
+              ? "Spoiler engine is offline. Open danganguard for details."
               : "Couldn't check this media."
         );
       }
@@ -1966,7 +1970,7 @@
           setTooltip(
             badge,
             showDetails
-              ? `Not a spoiler (${st.kind}): score ${effectiveScore.toFixed(4)} is below ${thr.toFixed(4)}${timingNote}`
+              ? `Not a spoiler (${st.kind}): score ${effectiveScore.toFixed(4)} is below ${thr.toFixed(4)}${timingNote}.`
               : "Not a spoiler."
           );
         }
@@ -2976,7 +2980,7 @@
       if (dlToastEl && dlToastEl.isConnected) {
         const label = dlToastEl.querySelector(".dr2g-dl-toast-label");
         const fill = dlToastEl.querySelector(".dr2g-dl-fill");
-        if (label) label.textContent = "Spoiler detector ready";
+        if (label) label.textContent = "Spoiler engine ready";
         if (fill) {
           fill.classList.remove("dr2g-dl-fill-indeterminate");
           fill.style.width = "100%";
@@ -3026,7 +3030,7 @@
         fill.style.width = "100%";
       }
     } else if (phase === "initializing") {
-      if (label) label.textContent = "Starting spoiler detector…";
+      if (label) label.textContent = "Starting spoiler engine…";
       if (fill) {
         fill.classList.add("dr2g-dl-fill-indeterminate");
         fill.style.width = "100%";

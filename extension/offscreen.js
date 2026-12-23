@@ -750,6 +750,16 @@
           return u.toString();
         }
       }
+      if (u.hostname === "pbs.twimg.com" && u.pathname.startsWith("/profile_images/")) {
+        const nextPath = u.pathname.replace(
+          /_(normal|bigger|mini|200x200)(\.[a-z0-9]+)$/i,
+          "_400x400$2"
+        );
+        if (nextPath !== u.pathname) {
+          u.pathname = nextPath;
+          return u.toString();
+        }
+      }
     } catch (_) {}
     return rawUrl;
   }

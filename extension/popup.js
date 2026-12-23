@@ -39,9 +39,9 @@ let currentSettings = { ...DEFAULT_SETTINGS };
 let currentModelId = "danganguard";
 
 const BROWSER_MODEL_HINTS = {
-  auto: "Picks WebGPU when fast, otherwise falls back to multi-threaded CPU.",
-  danganguard: "Runs in the browser on your GPU (~61 MB). Fast.",
-  "danganguard-cpu": "Runs in the browser on your CPU (~31 MB). Smaller, slower.",
+  auto: "Uses WebGPU when fast, otherwise falls back to CPU.",
+  danganguard: "Runs on your GPU in the browser (~61 MB, faster).",
+  "danganguard-cpu": "Runs on your CPU in the browser (~31 MB, slower).",
 };
 
 function formatMb(bytes) {
@@ -113,58 +113,48 @@ function capitalize(str) {
 }
 
 const PRESET_HINTS = {
-  strict: {
-    text: "Hides more, but may hide unrelated media too.",
-    placement: "tooltip-start",
-  },
-  balanced: {
-    text: "Recommended. Good balance for most people.",
-    placement: "tooltip-center",
-  },
-  relaxed: {
-    text: "Hides less, but may miss some spoilers.",
-    placement: "tooltip-end",
-  },
+  strict: "Catches more spoilers, with more false positives.",
+  balanced: "Recommended. Best mix of accuracy and coverage.",
+  relaxed: "Fewer false positives, but may miss some spoilers.",
+  custom: "Using your custom threshold from Extras.",
 };
 
 function renderPresets(modelId, activePreset, threshold) {
   const bar = el("presetBar");
   const spec = getModelSpec(modelId);
   bar.textContent = "";
+  let matchedKey = "custom";
 
   for (const key of spec.visiblePresets || []) {
-    const hint = PRESET_HINTS[key];
-    const wrap = document.createElement("div");
-    wrap.className = `tooltip tooltip-top ${hint ? hint.placement : ""} flex-1`;
-    if (hint) wrap.dataset.tip = hint.text;
-
+    const hintText = PRESET_HINTS[key] || "";
     const btn = document.createElement("button");
     btn.type = "button";
     const targetVal = Number(spec.presets[key]);
     const isMatch =
       (activePreset && activePreset !== "custom" && activePreset === key) ||
       Math.abs(Number(threshold) - targetVal) < 0.00015;
+    if (isMatch) matchedKey = key;
     const presetName = capitalize(key);
     const showThr = !!currentSettings.showPresetThresholds;
     const baseBtn = showThr
-      ? "btn btn-sm join-item w-full font-normal flex-col gap-0.5 py-1.5 h-auto leading-none"
-      : "btn btn-sm join-item w-full font-normal";
+      ? "btn btn-sm join-item flex-1 flex-col gap-0.5 py-1.5 h-auto leading-none"
+      : "btn btn-sm join-item flex-1";
     btn.className = isMatch
-      ? `${baseBtn} btn-soft btn-primary`
-      : `${baseBtn} text-base-content/70`;
+      ? `${baseBtn} btn-primary font-semibold`
+      : `${baseBtn} btn-neutral text-base-content/85 font-normal`;
     btn.setAttribute("aria-pressed", String(isMatch));
     if (showThr) {
       const nameSpan = document.createElement("span");
       nameSpan.textContent = presetName;
       const thrSpan = document.createElement("span");
-      thrSpan.className = "text-[10px] font-mono tabular-nums opacity-65";
+      thrSpan.className = "text-[10px] font-mono tabular-nums opacity-80";
       thrSpan.textContent = formatThreshold(targetVal);
       btn.appendChild(nameSpan);
       btn.appendChild(thrSpan);
     } else {
       btn.textContent = presetName;
     }
-    if (hint) btn.setAttribute("aria-label", `${presetName} (${formatThreshold(targetVal)}): ${hint.text}`);
+    if (hintText) btn.setAttribute("aria-label", `${presetName} (${formatThreshold(targetVal)}): ${hintText}`);
     btn.addEventListener("click", () => {
       const modelIds = Object.keys(DEFAULT_SETTINGS.modelPresets || {});
       const nextThresholds = { ...DEFAULT_SETTINGS.modelThresholds };
@@ -185,8 +175,12 @@ function renderPresets(modelId, activePreset, threshold) {
       syncThresholdUI();
       chrome.storage.local.set(patch);
     });
-    wrap.appendChild(btn);
-    bar.appendChild(wrap);
+    bar.appendChild(btn);
+  }
+
+  const presetHintEl = el("presetHint");
+  if (presetHintEl) {
+    presetHintEl.textContent = PRESET_HINTS[matchedKey] || PRESET_HINTS.balanced;
   }
 }
 
@@ -206,7 +200,7 @@ function renderKeywordPresetPreview(keywords, countId, listId) {
   listEl.textContent = "";
   for (const kw of list) {
     const chip = document.createElement("span");
-    chip.className = "badge badge-xs badge-ghost";
+    chip.className = "badge badge-xs badge-neutral";
     chip.textContent = kw;
     listEl.appendChild(chip);
   }
@@ -230,7 +224,7 @@ function renderCustomKeywords(keywords) {
 
   if (list.length === 0) {
     const empty = document.createElement("p");
-    empty.className = "py-1 text-xs text-base-content/50";
+    empty.className = "py-1 text-xs text-base-content/65";
     empty.textContent = "No custom keywords yet.";
     container.appendChild(empty);
     return;
@@ -248,9 +242,8 @@ function renderCustomKeywords(keywords) {
 
     const rm = document.createElement("button");
     rm.type = "button";
-    rm.className = "btn btn-ghost btn-xs text-error";
+    rm.className = "btn btn-xs btn-soft btn-error";
     rm.textContent = "Remove";
-    rm.title = `Remove "${kw}" from custom keywords`;
     rm.setAttribute("aria-label", `Remove ${kw} from custom keywords`);
     rm.addEventListener("click", () => {
       const next = list.filter((item) => item !== kw);
@@ -293,7 +286,7 @@ function renderTrustedHandles(handles) {
 
   if (list.length === 0) {
     const empty = document.createElement("p");
-    empty.className = "py-1 text-xs text-base-content/50";
+    empty.className = "py-1 text-xs text-base-content/65";
     empty.textContent = "No trusted accounts yet.";
     container.appendChild(empty);
     return;
@@ -311,9 +304,8 @@ function renderTrustedHandles(handles) {
 
     const rm = document.createElement("button");
     rm.type = "button";
-    rm.className = "btn btn-ghost btn-xs text-error";
+    rm.className = "btn btn-xs btn-soft btn-error";
     rm.textContent = "Remove";
-    rm.title = `Remove @${h} from trusted accounts`;
     rm.setAttribute("aria-label", `Remove @${h} from trusted accounts`);
     rm.addEventListener("click", () => {
       const next = list.filter((item) => item !== h);
@@ -417,8 +409,8 @@ function renderUpdateState(update) {
       statusBadge.className = "badge badge-xs badge-success badge-soft";
       statusBadge.textContent = "Up to date";
     } else {
-      statusBadge.className = "badge badge-xs badge-ghost";
-      statusBadge.textContent = "Offline / N/A";
+      statusBadge.className = "badge badge-xs badge-neutral";
+      statusBadge.textContent = "Unavailable";
     }
   }
 
@@ -428,11 +420,11 @@ function renderUpdateState(update) {
 
   if (summaryEl) {
     if (isAvail) {
-      summaryEl.textContent = `A newer version (v${update.latestVersion}) is ready to download.`;
+      summaryEl.textContent = `Version v${update.latestVersion} is ready to download.`;
     } else if (isUpToDate) {
-      summaryEl.textContent = "You're running the latest version of danganguard.";
+      summaryEl.textContent = "You're on the latest version of danganguard.";
     } else {
-      summaryEl.textContent = "Couldn't reach the update server right now. You can try again later.";
+      summaryEl.textContent = "Couldn't reach GitHub to check for updates. Try again later.";
     }
   }
 
@@ -498,7 +490,7 @@ function maybeShowOneTimeDonateModal() {
       const modal = el("donateModal");
       const textEl = el("donateModalText");
       if (textEl) {
-        textEl.textContent = `danganguard has hidden ${total} spoilers for you so far. Free forever — if it saved your playthrough, consider buying me a coffee! Supporters help fund better models and get access to the upcoming experimental Desktop Companion App.`;
+        textEl.textContent = `danganguard has hidden ${total} spoilers for you. If it saved your playthrough, you can buy me a coffee. Supporters fund better models and get the experimental Desktop Companion App.`;
       }
       if (modal && typeof modal.showModal === "function" && !modal.open) {
         modal.showModal();
@@ -586,10 +578,10 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
         bannerEl.classList.remove("hidden");
         if (offlineTextEl) {
           offlineTextEl.textContent =
-            "Screening is unavailable. Check Engine status under Advanced.";
+            "Spoiler engine is offline. Check Engine status in Extras.";
         }
         statsEl.textContent =
-          "Screening is unavailable.\nCheck your connection or retry loading the model.";
+          "Spoiler engine is offline.\nCheck your connection or retry loading the model.";
         return;
       }
 
@@ -664,10 +656,10 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
       bannerEl.classList.remove("hidden");
       if (offlineTextEl) {
         offlineTextEl.textContent =
-          "Browser model failed to load. Check your connection or Engine status under Advanced.";
+          "Browser model failed to load. Check your connection or Engine status in Extras.";
       }
       statsEl.textContent =
-        `Screening is unavailable.\n` +
+        `Spoiler engine is offline.\n` +
         `${engine.error || "Could not load browser model."}`;
     }
   );
@@ -675,7 +667,6 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
 
 const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
 if (manifest && manifest.version) {
-  if (el("extVersion")) el("extVersion").textContent = `v${manifest.version}`;
   if (el("changelogVersionBadge")) el("changelogVersionBadge").textContent = `v${manifest.version}`;
   if (el("updateCurrentVer")) el("updateCurrentVer").textContent = `v${manifest.version}`;
 }
@@ -868,7 +859,6 @@ const openChangelog = () => {
   if (modal && typeof modal.showModal === "function") modal.showModal();
 };
 el("openChangelogBtn").addEventListener("click", openChangelog);
-el("extVersion").addEventListener("click", openChangelog);
 
 const donateModal = el("donateModal");
 if (donateModal) {

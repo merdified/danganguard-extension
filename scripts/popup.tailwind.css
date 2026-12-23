@@ -1,0 +1,54 @@
+@import "tailwindcss" source(none);
+@source "../extension/popup.html";
+@source "../extension/popup.js";
+@plugin "daisyui" {
+  themes: false;
+}
+
+@layer base {
+  ::selection {
+    background-color: var(--color-primary);
+    color: var(--color-primary-content);
+  }
+}
+
+@supports (appearance: base-select) {
+  #modelSelect::picker(select) {
+    position-try-order: normal;
+  }
+}
+
+@plugin "daisyui/theme" {
+  name: "danganguard";
+  default: true;
+  prefersdark: true;
+  color-scheme: "dark";
+  --color-base-100: #111016;
+  --color-base-200: #1b1924;
+  --color-base-300: #2c283a;
+  --color-base-content: #f5f3f7;
+  --color-primary: #ff00e5;
+  --color-primary-content: #140012;
+  --color-secondary: #7dd3fc;
+  --color-secondary-content: #082f49;
+  --color-accent: #c084fc;
+  --color-accent-content: #2e1065;
+  --color-neutral: #2d293b;
+  --color-neutral-content: #f5f3f7;
+  --color-info: #38bdf8;
+  --color-info-content: #082f49;
+  --color-success: #4ade80;
+  --color-success-content: #052e16;
+  --color-warning: #facc15;
+  --color-warning-content: #422006;
+  --color-error: #fb7185;
+  --color-error-content: #4c0519;
+  --radius-selector: 1rem;
+  --radius-field: 1rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 1;
+  --noise: 0;
+}
