@@ -24,11 +24,6 @@
         <input type="checkbox" id="enabled" class="toggle toggle-primary mt-0.5" />
       </label>
 
-      <div id="updateBanner" role="status" class="alert alert-info alert-soft px-3 py-2 text-xs leading-snug hidden">
-        <span id="updateBannerText" class="flex-1">Update available.</span>
-        <button id="updateBannerBtn" type="button" class="btn btn-xs btn-info">View</button>
-      </div>
-
       <div id="downloadBanner" class="flex flex-col gap-1.5 rounded-box border border-base-300 bg-base-100 px-3 py-2.5 hidden">
         <div class="flex items-center justify-between gap-2 text-xs">
           <span id="downloadLabel" class="font-medium truncate">Downloading model…</span>
@@ -282,10 +277,6 @@
 
       <footer class="flex items-center justify-between gap-2 pt-2 border-t border-base-300">
         <div class="flex items-center gap-1 -ml-2">
-          <button id="openUpdateBtn" type="button" class="btn btn-ghost btn-xs font-normal text-base-content/80">
-            <span id="updateDot" class="status status-info hidden"></span>
-            <span>Update</span>
-          </button>
           <button id="openChangelogBtn" type="button" class="btn btn-ghost btn-xs font-normal text-base-content/80">
             Changelog
           </button>
@@ -312,51 +303,12 @@
       </footer>
     </div>
 
-    <!-- Update Modal -->
-    <dialog id="updateModal" class="modal">
-      <div class="modal-box max-w-[388px] p-4 border border-base-300 bg-base-100">
-        <div class="flex items-center justify-between gap-2 pb-2 border-b border-base-300">
-          <h3 class="text-sm font-bold">Updates</h3>
-          <span id="updateStatusBadge" class="badge badge-xs badge-neutral">Checking…</span>
-        </div>
-        <div class="flex flex-col gap-2.5 py-3 text-xs">
-          <div class="flex items-center justify-between">
-            <span class="text-base-content/70">Installed</span>
-            <span id="updateCurrentVer" class="font-mono font-semibold">v1.0.1</span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span class="text-base-content/70">Latest</span>
-            <span id="updateLatestVer" class="font-mono">—</span>
-          </div>
-          <p id="updateSummaryText" class="text-base-content/80 leading-relaxed">Checking for updates…</p>
-          <ul id="updateNotesList" class="list-disc pl-4 flex flex-col gap-1 text-base-content/75 hidden"></ul>
-          <p id="updateCheckedAt" class="text-[11px] text-base-content/60"></p>
-        </div>
-        <div class="modal-action mt-1">
-          <button id="checkUpdateNowBtn" type="button" class="btn btn-xs btn-neutral">Check now</button>
-          <a
-            id="openReleaseLink"
-            href="#"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="btn btn-xs btn-primary hidden"
-          >Get update</a>
-          <form method="dialog">
-            <button class="btn btn-xs btn-neutral">Close</button>
-          </form>
-        </div>
-      </div>
-      <form method="dialog" class="modal-backdrop">
-        <button>close</button>
-      </form>
-    </dialog>
-
     <!-- Changelog Modal -->
     <dialog id="changelogModal" class="modal">
       <div class="modal-box max-w-[388px] p-4 border border-base-300 bg-base-100">
         <div class="flex items-center justify-between gap-2 pb-2 border-b border-base-300">
           <h3 class="text-sm font-bold">Changelog</h3>
-          <span id="changelogVersionBadge" class="badge badge-xs badge-primary font-mono">v1.0.1</span>
+          <span id="changelogVersionBadge" class="badge badge-xs badge-primary font-mono">v1.0.2</span>
         </div>
         <div id="changelogBody" class="flex flex-col gap-3 py-3 max-h-64 overflow-y-auto text-xs"></div>
         <div class="modal-action mt-1">

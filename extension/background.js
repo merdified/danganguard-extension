@@ -3,23 +3,18 @@ importScripts("config.js");
 const {
   DEFAULT_COMPANION_URL,
   COMPANION_HEALTH_TIMEOUT_MS,
-  UPDATE_CHECK_URL,
-  UPDATE_CHECK_TTL_MS,
   REPORT_API_URL,
   ENGINE_STATUS,
   DEFAULT_SETTINGS,
   getEffectiveThreshold,
-  compareSemver,
   migrateSettings,
 } = globalThis.DG_CONFIG;
 const PROBE_CACHE_TTL_MS = 2000;
 const COMPANION_CLASSIFY_TIMEOUT_MS = 15000;
-const UPDATE_TIMEOUT_MS = 5000;
 const OFFSCREEN_PATH = "offscreen.html";
 const REPORTS_STORAGE_KEY = "dr2g_reports";
 const REPORTS_MAX_ITEMS = 500;
 const REPORT_API_TIMEOUT_MS = 6000;
-const UPDATE_STORAGE_KEY = "dr2g_update_state";
 const BLOCKED_STATS_KEY = "dr2g_blocked_stats";
 const BLOCKED_RECENT_KEYS_MAX = 200;
 
@@ -292,106 +287,6 @@ async function resolveEngineStatus({
   }
 }
 
-async function checkForUpdate({ force = false } = {}) {
-  const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const currentVersion = (manifest && manifest.version) || "1.0.1";
-  const releasesUrl = globalThis.DG_CONFIG.GITHUB_RELEASES_URL || "";
-  const now = Date.now();
-
-  if (!force) {
-    const stored = await chrome.storage.local.get({ [UPDATE_STORAGE_KEY]: null });
-    const cached = stored[UPDATE_STORAGE_KEY];
-    if (
-      cached &&
-      cached.currentVersion === currentVersion &&
-      typeof cached.checkedAt === "number" &&
-      now - cached.checkedAt < UPDATE_CHECK_TTL_MS
-    ) {
-      return cached;
-    }
-  }
-
-  try {
-    const res = await fetchWithTimeout(
-      UPDATE_CHECK_URL,
-      {
-        method: "GET",
-        cache: "no-store",
-        headers: { Accept: "application/vnd.github+json" },
-      },
-      UPDATE_TIMEOUT_MS
-    );
-    if (res.status === 404) {
-      const state = {
-        status: "up_to_date",
-        currentVersion,
-        latestVersion: currentVersion,
-        releaseUrl: releasesUrl,
-        notes: [],
-        checkedAt: now,
-        error: null,
-      };
-      await chrome.storage.local.set({ [UPDATE_STORAGE_KEY]: state });
-      return state;
-    }
-    if (!res.ok) {
-      const state = {
-        status: "unavailable",
-        currentVersion,
-        latestVersion: null,
-        releaseUrl: releasesUrl,
-        notes: [],
-        checkedAt: now,
-        error: `HTTP ${res.status}`,
-      };
-      await chrome.storage.local.set({ [UPDATE_STORAGE_KEY]: state });
-      return state;
-    }
-    const data = await res.json();
-    const rawTag =
-      typeof data.tag_name === "string"
-        ? data.tag_name.trim()
-        : typeof data.version === "string"
-          ? data.version.trim()
-          : "";
-    const latestVersion = rawTag.replace(/^v/i, "");
-    const hasUpdate = !!(latestVersion && compareSemver(latestVersion, currentVersion) > 0);
-    const notes = Array.isArray(data.notes)
-      ? data.notes.map((n) => String(n))
-      : typeof data.body === "string"
-        ? data.body
-            .split(/\r?\n/)
-            .map((line) => line.replace(/^[-*•]\s*/, "").trim())
-            .filter(Boolean)
-            .slice(0, 8)
-        : [];
-    const state = {
-      status: hasUpdate ? "update_available" : "up_to_date",
-      currentVersion,
-      latestVersion: latestVersion || currentVersion,
-      releaseUrl:
-        typeof data.html_url === "string" && data.html_url.startsWith("https://")
-          ? data.html_url
-          : releasesUrl,
-      notes,
-      checkedAt: now,
-      error: null,
-    };
-    await chrome.storage.local.set({ [UPDATE_STORAGE_KEY]: state });
-    return state;
-  } catch (err) {
-    return {
-      status: "unavailable",
-      currentVersion,
-      latestVersion: null,
-      releaseUrl: releasesUrl,
-      notes: [],
-      checkedAt: now,
-      error: String(err),
-    };
-  }
-}
-
 function recordSpoilerBlocked(key) {
   const cleanKey = typeof key === "string" ? key.trim() : "";
   if (!cleanKey) return Promise.resolve({ totalBlocked: 0, counted: false });
@@ -449,13 +344,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         updateActionBadge(ENGINE_STATUS.SERVER_OFF);
         sendResponse({ ok: false, error: String(err) });
       });
-    return true;
-  }
-
-  if (msg.type === "CHECK_UPDATE") {
-    checkForUpdate({ force: !!msg.force })
-      .then((update) => sendResponse({ ok: true, update }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
 
@@ -595,7 +483,7 @@ async function submitReport(payload) {
   };
 
   const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const extVersion = (manifest && manifest.version) || "1.0.1";
+  const extVersion = (manifest && manifest.version) || "1.0.2";
   const remoteReportBase = typeof REPORT_API_URL === "string" ? REPORT_API_URL.trim().replace(/\/+$/, "") : "";
   let uploaded = false;
   let uploadStatus = null;
@@ -655,7 +543,7 @@ async function removeReport(payload) {
   if (remoteReportBase) {
     try {
       const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-      const extVersion = (manifest && manifest.version) || "1.0.1";
+      const extVersion = (manifest && manifest.version) || "1.0.2";
       const res = await fetchWithTimeout(
         `${remoteReportBase}/v1/report`,
         {

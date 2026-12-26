@@ -3183,7 +3183,7 @@
       syncReportedMapFromReports(changes[REPORT_STORAGE_KEY].newValue);
     }
     for (const [k, v] of Object.entries(changes)) {
-      if (k === REPORT_STORAGE_KEY || k === "dr2g_blocked_stats" || k === "dr2g_update_state" || k === "dr2g_donate_prompt_dismissed") {
+      if (k === REPORT_STORAGE_KEY || k === "dr2g_blocked_stats" || k === "dr2g_donate_prompt_dismissed") {
         continue;
       }
       settings[k] = v.newValue;

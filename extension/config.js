@@ -52,8 +52,6 @@
   const GITHUB_REPO = "merdified/danganguard-extension";
   const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
   const GITHUB_ISSUES_URL = `https://github.com/${GITHUB_REPO}/issues/new/choose`;
-  const UPDATE_CHECK_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-  const UPDATE_CHECK_TTL_MS = 6 * 60 * 60 * 1000;
   // Set to deployed Cloudflare Worker URL (e.g. https://danganguard-reports.<subdomain>.workers.dev)
   // and add that origin to manifest.json host_permissions.
   const REPORT_API_URL = "https://danganguard-reports.danganguard.workers.dev";
@@ -205,6 +203,13 @@
 
   const CHANGELOG = [
     {
+      version: "1.0.2",
+      date: "2026-12-26",
+      changes: [
+        "Removed the GitHub-based update checker and https://api.github.com/* host permission in preparation for Chrome Web Store release.",
+      ],
+    },
+    {
       version: "1.0.1",
       date: "2026-12-26",
       changes: [
@@ -301,24 +306,6 @@
       for (const kw of settings.customKeywords) add(kw);
     }
     return out;
-  }
-
-  function compareSemver(a, b) {
-    const parse = (v) =>
-      String(v || "0.0.0")
-        .replace(/^v/i, "")
-        .split("-")[0]
-        .split(".")
-        .map((n) => parseInt(n, 10) || 0);
-    const pa = parse(a);
-    const pb = parse(b);
-    const len = Math.max(pa.length, pb.length, 3);
-    for (let i = 0; i < len; i++) {
-      const da = pa[i] || 0;
-      const db = pb[i] || 0;
-      if (da !== db) return da > db ? 1 : -1;
-    }
-    return 0;
   }
 
   function getModelSpec(modelId) {
@@ -439,8 +426,6 @@
     GITHUB_REPO,
     GITHUB_RELEASES_URL,
     GITHUB_ISSUES_URL,
-    UPDATE_CHECK_URL,
-    UPDATE_CHECK_TTL_MS,
     REPORT_API_URL,
     DONATE_URL,
     DONATE_PROMPT_THRESHOLD,
@@ -455,7 +440,6 @@
     normalizeHandle,
     normalizeKeyword,
     getActiveKeywords,
-    compareSemver,
     getModelSpec,
     getPresetThreshold,
     getEffectiveThreshold,

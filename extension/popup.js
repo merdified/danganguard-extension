@@ -374,107 +374,6 @@ function renderChangelog() {
   }
 }
 
-function renderUpdateState(update) {
-  const banner = el("updateBanner");
-  const bannerText = el("updateBannerText");
-  const dot = el("updateDot");
-  const statusBadge = el("updateStatusBadge");
-  const currentVerEl = el("updateCurrentVer");
-  const latestVerEl = el("updateLatestVer");
-  const summaryEl = el("updateSummaryText");
-  const notesEl = el("updateNotesList");
-  const checkedEl = el("updateCheckedAt");
-  const releaseLink = el("openReleaseLink");
-
-  const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const curVer = (update && update.currentVersion) || (manifest && manifest.version) || "1.0.1";
-  if (currentVerEl) currentVerEl.textContent = `v${curVer}`;
-
-  if (!update) return;
-
-  const isAvail = update.status === "update_available";
-  const isUpToDate = update.status === "up_to_date";
-
-  if (banner) banner.classList.toggle("hidden", !isAvail);
-  if (dot) dot.classList.toggle("hidden", !isAvail);
-  if (bannerText && isAvail) {
-    bannerText.textContent = `Update v${update.latestVersion} is available.`;
-  }
-
-  if (statusBadge) {
-    if (isAvail) {
-      statusBadge.className = "badge badge-xs badge-info";
-      statusBadge.textContent = "Update available";
-    } else if (isUpToDate) {
-      statusBadge.className = "badge badge-xs badge-success badge-soft";
-      statusBadge.textContent = "Up to date";
-    } else {
-      statusBadge.className = "badge badge-xs badge-neutral";
-      statusBadge.textContent = "Unavailable";
-    }
-  }
-
-  if (latestVerEl) {
-    latestVerEl.textContent = update.latestVersion ? `v${update.latestVersion}` : "—";
-  }
-
-  if (summaryEl) {
-    if (isAvail) {
-      summaryEl.textContent = `Version v${update.latestVersion} is ready to download.`;
-    } else if (isUpToDate) {
-      summaryEl.textContent = "You're on the latest version of danganguard.";
-    } else {
-      summaryEl.textContent = "Couldn't reach GitHub to check for updates. Try again later.";
-    }
-  }
-
-  if (notesEl) {
-    notesEl.textContent = "";
-    const notes = Array.isArray(update.notes) ? update.notes : [];
-    if (isAvail && notes.length > 0) {
-      for (const n of notes) {
-        const li = document.createElement("li");
-        li.textContent = n;
-        notesEl.appendChild(li);
-      }
-      notesEl.classList.remove("hidden");
-    } else {
-      notesEl.classList.add("hidden");
-    }
-  }
-
-  if (releaseLink) {
-    if (isAvail && update.releaseUrl) {
-      releaseLink.href = update.releaseUrl;
-      releaseLink.classList.remove("hidden");
-    } else {
-      releaseLink.classList.add("hidden");
-    }
-  }
-
-  if (checkedEl && update.checkedAt) {
-    try {
-      checkedEl.textContent = `Last checked: ${new Date(update.checkedAt).toLocaleString()}`;
-    } catch (_) {
-      checkedEl.textContent = "";
-    }
-  }
-}
-
-function checkUpdates(force = false) {
-  const statusBadge = el("updateStatusBadge");
-  if (force && statusBadge) {
-    statusBadge.className = "badge badge-xs badge-ghost";
-    statusBadge.textContent = "Checking…";
-  }
-  chrome.runtime.sendMessage({ type: "CHECK_UPDATE", force }, (resp) => {
-    void chrome.runtime.lastError;
-    if (resp && resp.ok && resp.update) {
-      renderUpdateState(resp.update);
-    }
-  });
-}
-
 function maybeShowOneTimeDonateModal() {
   chrome.storage.local.get(
     { dr2g_blocked_stats: { totalBlocked: 0 }, dr2g_donate_prompt_dismissed: false },
@@ -668,10 +567,8 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
 const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
 if (manifest && manifest.version) {
   if (el("changelogVersionBadge")) el("changelogVersionBadge").textContent = `v${manifest.version}`;
-  if (el("updateCurrentVer")) el("updateCurrentVer").textContent = `v${manifest.version}`;
 }
 if (GITHUB_RELEASES_URL) {
-  if (el("openReleaseLink")) el("openReleaseLink").href = GITHUB_RELEASES_URL;
   if (el("changelogReleasesLink")) el("changelogReleasesLink").href = GITHUB_RELEASES_URL;
 }
 if (GITHUB_ISSUES_URL && el("reportBugLink")) {
@@ -840,20 +737,7 @@ el("keywordInput").addEventListener("keydown", (ev) => {
   }
 });
 
-// Update, Changelog, and One-Time Donate modals
-el("openUpdateBtn").addEventListener("click", () => {
-  const modal = el("updateModal");
-  if (modal && typeof modal.showModal === "function") modal.showModal();
-  checkUpdates(false);
-});
-el("updateBannerBtn").addEventListener("click", () => {
-  const modal = el("updateModal");
-  if (modal && typeof modal.showModal === "function") modal.showModal();
-});
-el("checkUpdateNowBtn").addEventListener("click", () => {
-  checkUpdates(true);
-});
-
+// Changelog and One-Time Donate modals
 const openChangelog = () => {
   const modal = el("changelogModal");
   if (modal && typeof modal.showModal === "function") modal.showModal();
@@ -881,14 +765,10 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes.dr2g_update_state && changes.dr2g_update_state.newValue) {
-    renderUpdateState(changes.dr2g_update_state.newValue);
-  }
   let updated = false;
   for (const [k, v] of Object.entries(changes)) {
     if (
       k === "dr2g_reports" ||
-      k === "dr2g_update_state" ||
       k === "dr2g_blocked_stats" ||
       k === "dr2g_donate_prompt_dismissed"
     ) {
@@ -903,5 +783,4 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 refreshEngineStatus({ force: true, forceReinit: false });
-checkUpdates(false);
 maybeShowOneTimeDonateModal();
