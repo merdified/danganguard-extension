@@ -13,6 +13,38 @@
     }
   }
 
+  // Chromium on Windows ignores `powerPreference` and logs a warning (crbug.com/369219127).
+  // ONNX Runtime Web's Dawn/Emscripten layer passes it unconditionally; strip it on Windows.
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.gpu &&
+    typeof navigator.gpu.requestAdapter === "function" &&
+    ((navigator.userAgentData && navigator.userAgentData.platform === "Windows") ||
+      /\bWindows\b/i.test(navigator.userAgent || ""))
+  ) {
+    const gpu = navigator.gpu;
+    const origRequestAdapter = gpu.requestAdapter.bind(gpu);
+    const wrappedRequestAdapter = function requestAdapter(options) {
+      if (options && typeof options === "object" && "powerPreference" in options) {
+        const rest = { ...options };
+        delete rest.powerPreference;
+        return Object.keys(rest).length > 0
+          ? origRequestAdapter(rest)
+          : origRequestAdapter();
+      }
+      return arguments.length > 0 ? origRequestAdapter(options) : origRequestAdapter();
+    };
+    try {
+      Object.defineProperty(gpu, "requestAdapter", {
+        value: wrappedRequestAdapter,
+        configurable: true,
+        writable: true,
+      });
+    } catch (_) {
+      // Non-fatal if GPU object cannot be patched.
+    }
+  }
+
   const MAX_CACHE_ENTRIES = 1500;
   const PERSISTENT_CACHE_LIMIT = 2000;
   const SCORE_DB_NAME = "danganguard-score-cache";

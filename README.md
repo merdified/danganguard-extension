@@ -28,7 +28,7 @@ Chrome Web Store and Edge Add-ons listings are planned.
 
 ## Support
 
-If danganguard saved your playthrough, you can [buy me a coffee](https://buymeacoffee.com/merdified). Supporters help fund better models and get access to an upcoming higher-accuracy local desktop companion app.
+If danganguard saved your playthrough, you can optionally [buy me a coffee](https://buymeacoffee.com/merdified) to support development. Donations are purely voluntary and don't unlock any extra features — everything, including the upcoming higher-accuracy local desktop companion app, will be free for everyone.
 
 ## Privacy, bugs & license
 

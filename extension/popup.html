@@ -84,7 +84,6 @@
                 <option value="danganguard-cpu">CPU · danganguard-cpu</option>
               </select>
               <p id="modelHint" class="text-xs text-base-content/70">Uses WebGPU when fast, otherwise falls back to CPU.</p>
-              <p class="text-xs text-base-content/70 pt-1">Need higher accuracy? The experimental Desktop Companion App is on <a href="https://buymeacoffee.com/merdified" target="_blank" rel="noopener noreferrer" class="link link-primary">Buy Me a Coffee</a>. Turn it on in Extras.</p>
             </div>
           </div>
         </div>
@@ -241,20 +240,6 @@
               </div>
             </div>
 
-            <div class="flex flex-col gap-3 border-t border-base-300 pt-3">
-              <span class="text-xs font-semibold text-base-content/55">Desktop companion app</span>
-              <label class="flex items-start justify-between gap-3 cursor-pointer">
-                <span class="flex flex-col gap-0.5">
-                  <span class="flex items-center gap-2 text-sm leading-snug">
-                    <span>Desktop companion app</span>
-                    <span class="badge badge-sm badge-neutral leading-none">Experimental</span>
-                  </span>
-                  <span class="text-xs text-base-content/70">Connects to the local GPU app on 127.0.0.1:8765 when running.</span>
-                </span>
-                <input type="checkbox" id="useCompanionApp" class="toggle toggle-primary mt-0.5" />
-              </label>
-            </div>
-
             <details class="collapse collapse-arrow bg-base-200 border border-base-300">
               <summary class="collapse-title min-h-0 px-3 py-2.5 text-sm font-medium">Developer and diagnostics</summary>
               <div class="collapse-content flex flex-col gap-3 px-3 pb-3">
@@ -270,6 +255,17 @@
                     <span class="text-xs text-base-content/70">Shows numeric cutoff values on sensitivity buttons.</span>
                   </span>
                   <input type="checkbox" id="showPresetThresholds" class="toggle toggle-primary mt-0.5" />
+                </label>
+
+                <label class="flex items-start justify-between gap-3 cursor-pointer border-t border-base-300 pt-3">
+                  <span class="flex flex-col gap-0.5">
+                    <span class="flex items-center gap-2 text-sm leading-snug">
+                      <span>Desktop companion app</span>
+                      <span class="badge badge-sm badge-neutral leading-none">Experimental</span>
+                    </span>
+                    <span class="text-xs text-base-content/70">Connects to the local GPU app on 127.0.0.1:8765 when running.</span>
+                  </span>
+                  <input type="checkbox" id="useCompanionApp" class="toggle toggle-primary mt-0.5" />
                 </label>
 
                 <div class="flex flex-col gap-1.5 border-t border-base-300 pt-3">
@@ -326,7 +322,7 @@
         <div class="flex flex-col gap-2.5 py-3 text-xs">
           <div class="flex items-center justify-between">
             <span class="text-base-content/70">Installed</span>
-            <span id="updateCurrentVer" class="font-mono font-semibold">v1.0.0</span>
+            <span id="updateCurrentVer" class="font-mono font-semibold">v1.0.1</span>
           </div>
           <div class="flex items-center justify-between">
             <span class="text-base-content/70">Latest</span>
@@ -360,7 +356,7 @@
       <div class="modal-box max-w-[388px] p-4 border border-base-300 bg-base-100">
         <div class="flex items-center justify-between gap-2 pb-2 border-b border-base-300">
           <h3 class="text-sm font-bold">Changelog</h3>
-          <span id="changelogVersionBadge" class="badge badge-xs badge-primary font-mono">v1.0.0</span>
+          <span id="changelogVersionBadge" class="badge badge-xs badge-primary font-mono">v1.0.1</span>
         </div>
         <div id="changelogBody" class="flex flex-col gap-3 py-3 max-h-64 overflow-y-auto text-xs"></div>
         <div class="modal-action mt-1">
@@ -394,7 +390,7 @@
         </div>
         <h3 class="text-sm font-bold leading-snug">Keeping your feed spoiler-free</h3>
         <p id="donateModalText" class="py-2 text-xs leading-relaxed text-base-content/80">
-          danganguard has hidden 10+ spoilers for you. If it saved your playthrough, you can buy me a coffee. Supporters fund better models and get the experimental Desktop Companion App.
+          danganguard has hidden 10+ spoilers for you. If it saved your playthrough, you can optionally buy me a coffee to support development. Donations are completely voluntary and don't unlock any extra features.
         </p>
         <div class="modal-action mt-3 flex items-center justify-end gap-2">
           <button id="donateLaterBtn" type="button" class="btn btn-xs btn-neutral">Maybe later</button>

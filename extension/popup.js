@@ -387,7 +387,7 @@ function renderUpdateState(update) {
   const releaseLink = el("openReleaseLink");
 
   const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const curVer = (update && update.currentVersion) || (manifest && manifest.version) || "1.0.0";
+  const curVer = (update && update.currentVersion) || (manifest && manifest.version) || "1.0.1";
   if (currentVerEl) currentVerEl.textContent = `v${curVer}`;
 
   if (!update) return;
@@ -490,7 +490,7 @@ function maybeShowOneTimeDonateModal() {
       const modal = el("donateModal");
       const textEl = el("donateModalText");
       if (textEl) {
-        textEl.textContent = `danganguard has hidden ${total} spoilers for you. If it saved your playthrough, you can buy me a coffee. Supporters fund better models and get the experimental Desktop Companion App.`;
+        textEl.textContent = `danganguard has hidden ${total} spoilers for you. If it saved your playthrough, you can optionally buy me a coffee to support development. Donations are completely voluntary and don't unlock any extra features.`;
       }
       if (modal && typeof modal.showModal === "function" && !modal.open) {
         modal.showModal();

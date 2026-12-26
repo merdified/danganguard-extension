@@ -294,7 +294,7 @@ async function resolveEngineStatus({
 
 async function checkForUpdate({ force = false } = {}) {
   const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const currentVersion = (manifest && manifest.version) || "1.0.0";
+  const currentVersion = (manifest && manifest.version) || "1.0.1";
   const releasesUrl = globalThis.DG_CONFIG.GITHUB_RELEASES_URL || "";
   const now = Date.now();
 
@@ -595,7 +595,7 @@ async function submitReport(payload) {
   };
 
   const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const extVersion = (manifest && manifest.version) || "1.0.0";
+  const extVersion = (manifest && manifest.version) || "1.0.1";
   const remoteReportBase = typeof REPORT_API_URL === "string" ? REPORT_API_URL.trim().replace(/\/+$/, "") : "";
   let uploaded = false;
   let uploadStatus = null;
@@ -655,7 +655,7 @@ async function removeReport(payload) {
   if (remoteReportBase) {
     try {
       const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-      const extVersion = (manifest && manifest.version) || "1.0.0";
+      const extVersion = (manifest && manifest.version) || "1.0.1";
       const res = await fetchWithTimeout(
         `${remoteReportBase}/v1/report`,
         {

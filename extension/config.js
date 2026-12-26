@@ -205,6 +205,15 @@
 
   const CHANGELOG = [
     {
+      version: "1.0.1",
+      date: "2026-12-26",
+      changes: [
+        "Clarified that donations are purely voluntary with no locked features and that the upcoming Desktop Companion App will be free for everyone.",
+        "Removed the Desktop Companion App note from General and moved its toggle into Developer and diagnostics under Extras.",
+        "Silenced Chromium's Windows WebGPU powerPreference console warning.",
+      ],
+    },
+    {
       version: "1.0.0",
       date: "2026-12-23",
       changes: ["Initial release."],
