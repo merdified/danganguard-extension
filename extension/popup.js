@@ -27,6 +27,7 @@ const TOGGLE_IDS = [
   "useDr2JpPreset",
   "showPresetThresholds",
   "showBadges",
+  "useLegacyBadges",
   "hideWhileScanning",
   "includeVideoThumbs",
   "multiFrameVideo",
@@ -433,6 +434,7 @@ function loadSettings() {
         useDr2JpPreset: settings.useDr2JpPreset,
         filterUsernames: settings.filterUsernames,
         includeProfileIcons: settings.includeProfileIcons,
+        useLegacyBadges: settings.useLegacyBadges,
       });
     }
     applySettingsToUi(settings);
@@ -648,6 +650,7 @@ el("resetAdvanced").addEventListener("click", () => {
     useCompanionApp: false,
     showPresetThresholds: defaults.showPresetThresholds,
     showBadges: defaults.showBadges,
+    useLegacyBadges: defaults.useLegacyBadges,
     badgeVerbosity: defaults.badgeVerbosity,
     includeVideoThumbs: defaults.includeVideoThumbs,
     includeCardImages: defaults.includeCardImages,
@@ -658,7 +661,7 @@ el("resetAdvanced").addEventListener("click", () => {
     modelPresets,
   };
   Object.assign(currentSettings, patch);
-  for (const id of ["showPresetThresholds", "showBadges", "includeVideoThumbs", "includeCardImages", "includeProfileIcons"]) {
+  for (const id of ["showPresetThresholds", "showBadges", "useLegacyBadges", "includeVideoThumbs", "includeCardImages", "includeProfileIcons"]) {
     el(id).checked = !!defaults[id];
   }
   if (el("useCompanionApp")) el("useCompanionApp").checked = false;

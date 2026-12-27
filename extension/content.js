@@ -9,6 +9,7 @@
         browserModelPreference: "auto",
         trustedHandles: [],
         showBadges: false,
+        useLegacyBadges: false,
         badgeVerbosity: "simple",
         hideWhileScanning: true,
         includeVideoThumbs: true,
@@ -424,6 +425,284 @@
       kst.revealed = false;
     }
   }
+
+  const APP_LOGO_URL =
+    chrome.runtime && typeof chrome.runtime.getURL === "function"
+      ? chrome.runtime.getURL("icons/actionbar_logo.png")
+      : "";
+  const actionBarSlots = new WeakMap();
+  const actionBarArticles = new Set();
+  let activeActionBarPopover = null;
+
+  function closeActionBarPopover() {
+    if (activeActionBarPopover && activeActionBarPopover.parentElement) {
+      activeActionBarPopover.remove();
+    }
+    activeActionBarPopover = null;
+  }
+
+  function isInsideNestedQuote(el, article) {
+    const q = el.closest('div[data-slot="embedded-tweet-frame"]');
+    return !!(q && q !== article && article.contains(q));
+  }
+
+  function findActionBarMount(article) {
+    if (!(article instanceof Element)) return null;
+
+    const actionSelector =
+      '[data-engagement-action="reply"], [data-engagement-action="retweet"], [data-engagement-action="like"], [data-engagement-action="bookmark"], [data-engagement-action="share"], [data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"], [data-testid="bookmark"], [data-testid="removeBookmark"]';
+
+    // Target the bottom engagement action bar [role="group"] (ignoring nested quotes).
+    const groups = article.querySelectorAll('[role="group"]');
+    let group = null;
+    for (const g of groups) {
+      if (isInsideNestedQuote(g, article)) continue;
+      if (g.querySelector(actionSelector)) {
+        group = g;
+      }
+    }
+
+    // Fallback when X omits [role="group"]: walk up from bookmark/share to the shared action row.
+    if (!group) {
+      const anchors = article.querySelectorAll(
+        '[data-engagement-action="bookmark"], [data-engagement-action="share"], [data-testid="bookmark"], [data-testid="removeBookmark"]'
+      );
+      for (const a of anchors) {
+        if (isInsideNestedQuote(a, article)) continue;
+        let cur = a.parentElement;
+        while (cur && cur !== article) {
+          if (
+            cur.querySelector(
+              '[data-engagement-action="reply"], [data-engagement-action="retweet"], [data-engagement-action="like"], [data-testid="reply"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="like"], [data-testid="unlike"]'
+            )
+          ) {
+            group = cur;
+            break;
+          }
+          cur = cur.parentElement;
+        }
+        if (group) break;
+      }
+    }
+    if (!group) return null;
+
+    // Preferred: first child of the bottom-right [Grok][Bookmark][Share] flex cluster.
+    const trailingCluster = group.querySelector(
+      ':scope > div:has([data-engagement-action="share"], [data-engagement-action="bookmark"], [data-testid="bookmark"], [data-testid="removeBookmark"])'
+    );
+    if (trailingCluster && getComputedStyle(trailingCluster).display !== "none") {
+      const firstNonOwn = Array.from(trailingCluster.children).find(
+        (c) => !c.classList.contains("dr2g-actionbar-slot")
+      ) || null;
+      return { parent: trailingCluster, before: firstNonOwn };
+    }
+
+    // Legacy fallback: insert before Grok, Bookmark, or Share direct child inside group.
+    const refCandidate = group.querySelector(
+      'button[aria-label*="Grok" i], [data-testid*="grok" i], [data-testid="bookmark"], [data-testid="removeBookmark"], [data-engagement-action="bookmark"], [data-engagement-action="share"]'
+    );
+    if (refCandidate) {
+      let refNode = refCandidate;
+      while (refNode.parentElement && refNode.parentElement !== group) {
+        refNode = refNode.parentElement;
+      }
+      if (refNode.parentElement === group && !refNode.classList.contains("dr2g-actionbar-slot")) {
+        return { parent: group, before: refNode };
+      }
+    }
+    return { parent: group, before: null };
+  }
+
+  function getSafeMediaForArticle(article) {
+    if (!(article instanceof Element)) return [];
+    const items = [];
+    const thr = getActiveThreshold();
+    for (const el of trackedEls) {
+      const st = tracked.get(el);
+      if (!st || !isTrackedLive(el, st)) continue;
+      if (st.kind === "avatar" || !st.hasResult || st.error || isTrustedEl(st)) continue;
+      const anchor = resolveLiveAnchor(el);
+      if (!anchor || !article.contains(anchor)) continue;
+      const effectiveScore = getEffectiveVideoScore(st, thr);
+      const isUncheckedBlock =
+        st.kind === "video_thumb" &&
+        settings.multiFrameVideo &&
+        st.score < thr &&
+        st.frameStats &&
+        st.frameStats.count === 0 &&
+        UNCHECKED_STATUSES.has(st.frameStats.status);
+      if (effectiveScore < thr && !isUncheckedBlock) {
+        items.push({ el, st, score: effectiveScore });
+      }
+    }
+    return items;
+  }
+
+  function openActionBarPopover(btn, items) {
+    closeActionBarPopover();
+    const pop = document.createElement("div");
+    pop.className = "dr2g-actionbar-popover";
+    pop.setAttribute("role", "menu");
+    items.forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = "dr2g-actionbar-popover-row";
+      const label = document.createElement("span");
+      label.className = "dr2g-actionbar-popover-label";
+      label.textContent = `Media ${idx + 1} (${item.score.toFixed(2)})`;
+      const actionBtn = document.createElement("button");
+      actionBtn.type = "button";
+      const reported = isReportedMedia(item.st.mediaKey, "fn");
+      actionBtn.className = reported
+        ? "dr2g-subbtn dr2g-report-btn dr2g-reporting"
+        : "dr2g-subbtn dr2g-report-btn";
+      actionBtn.textContent = reported ? "Undo" : "Missed spoiler";
+      actionBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        toggleReport(item.el, "fn");
+        const nowReported = isReportedMedia(item.st.mediaKey, "fn");
+        actionBtn.textContent = nowReported ? "Undo" : "Missed spoiler";
+        actionBtn.classList.toggle("dr2g-reporting", nowReported);
+        const article = btn.closest('article, [data-testid="tweet"]');
+        if (article) syncActionBarForArticle(article);
+      });
+      row.appendChild(label);
+      row.appendChild(actionBtn);
+      pop.appendChild(row);
+    });
+    document.body.appendChild(pop);
+    const rect = btn.getBoundingClientRect();
+    const popW = pop.offsetWidth;
+    const popH = pop.offsetHeight;
+    let left = Math.max(8, Math.min(rect.left + rect.width / 2 - popW / 2, window.innerWidth - popW - 8));
+    let top = rect.top - popH - 8;
+    if (top < 8) {
+      top = Math.min(window.innerHeight - popH - 8, rect.bottom + 8);
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+    activeActionBarPopover = pop;
+  }
+
+  function removeActionBarForArticle(article) {
+    const entry = actionBarSlots.get(article);
+    if (entry && entry.slot && entry.slot.parentElement) {
+      entry.slot.remove();
+    }
+    actionBarSlots.delete(article);
+    actionBarArticles.delete(article);
+  }
+
+  function syncActionBarForArticle(article) {
+    if (!(article instanceof Element) || !article.isConnected) {
+      if (article) removeActionBarForArticle(article);
+      return;
+    }
+    if (!settings.enabled || settings.useLegacyBadges) {
+      removeActionBarForArticle(article);
+      return;
+    }
+    const items = getSafeMediaForArticle(article);
+    if (!items.length) {
+      removeActionBarForArticle(article);
+      return;
+    }
+    const mount = findActionBarMount(article);
+    if (!mount || !mount.parent) return;
+    let entry = actionBarSlots.get(article);
+    const needsMount =
+      !entry ||
+      !entry.slot ||
+      !entry.slot.isConnected ||
+      entry.slot.parentElement !== mount.parent ||
+      (mount.before && entry.slot.nextElementSibling !== mount.before);
+    if (needsMount) {
+      if (!entry || !entry.slot) {
+        const slot = document.createElement("div");
+        slot.className = "dr2g-actionbar-slot";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dr2g-actionbar-btn";
+        const logo = document.createElement("img");
+        logo.className = "dr2g-actionbar-logo";
+        logo.src = APP_LOGO_URL;
+        logo.alt = "";
+        logo.width = 19;
+        logo.height = 19;
+        logo.draggable = false;
+        btn.appendChild(logo);
+        btn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const currentItems = getSafeMediaForArticle(article);
+          if (!currentItems.length) return;
+          if (currentItems.length === 1) {
+            toggleReport(currentItems[0].el, "fn");
+            syncActionBarForArticle(article);
+          } else {
+            if (activeActionBarPopover) {
+              closeActionBarPopover();
+            } else {
+              openActionBarPopover(btn, currentItems);
+            }
+          }
+        });
+        slot.appendChild(btn);
+        entry = { slot, btn };
+      }
+      if (mount.before && mount.before.parentElement === mount.parent) {
+        mount.parent.insertBefore(entry.slot, mount.before);
+      } else {
+        mount.parent.appendChild(entry.slot);
+      }
+      actionBarSlots.set(article, entry);
+      actionBarArticles.add(article);
+    }
+    const anyReported = items.some((it) => isReportedMedia(it.st.mediaKey, "fn"));
+    entry.btn.classList.toggle("dr2g-reporting", anyReported);
+    entry.btn.setAttribute(
+      "aria-label",
+      anyReported ? "Missed spoiler reported" : "Report missed spoiler"
+    );
+    setTooltip(
+      entry.btn,
+      anyReported ? "Missed spoiler reported. Click to undo." : "Report missed spoiler"
+    );
+  }
+
+  function syncActionBarForEl(el) {
+    const anchor = resolveLiveAnchor(el);
+    if (!anchor) return;
+    const article = anchor.closest('article, [data-testid="tweet"]');
+    if (article) syncActionBarForArticle(article);
+  }
+
+  function syncAllActionBars() {
+    if (!settings.enabled || settings.useLegacyBadges) {
+      closeActionBarPopover();
+      for (const a of Array.from(actionBarArticles)) removeActionBarForArticle(a);
+      return;
+    }
+    const articles = new Set(actionBarArticles);
+    for (const el of trackedEls) {
+      const anchor = resolveLiveAnchor(el);
+      if (!anchor) continue;
+      const a = anchor.closest('article, [data-testid="tweet"]');
+      if (a) articles.add(a);
+    }
+    for (const a of articles) syncActionBarForArticle(a);
+  }
+
+  document.addEventListener(
+    "click",
+    (ev) => {
+      const t = ev.target;
+      if (t instanceof Element && activeActionBarPopover && !t.closest(".dr2g-actionbar-popover, .dr2g-actionbar-btn")) {
+        closeActionBarPopover();
+      }
+    },
+    true
+  );
 
   function applyKeywordBlockState(article) {
     const kst = keywordTracked.get(article);
@@ -883,30 +1162,48 @@
   function tooltipTargetFromEvent(ev) {
     const t = ev.target;
     if (!(t instanceof Element)) return null;
-    return t.closest(".dr2g-badge[data-tip], .dr2g-subbtn[data-tip]");
+    return t.closest(
+      ".dr2g-badge[data-tip], .dr2g-subbtn[data-tip], .dr2g-actionbar-btn[data-tip]"
+    );
   }
 
   document.addEventListener("pointerover", (ev) => {
     const target = tooltipTargetFromEvent(ev);
     if (target && target !== activeTooltipTarget) showTooltipFor(target);
-  });
+    else if (!target && activeTooltipTarget) hideTooltip();
+  }, true);
   document.addEventListener("pointerout", (ev) => {
     const target = tooltipTargetFromEvent(ev);
     if (!target || target !== activeTooltipTarget) return;
     if (ev.relatedTarget instanceof Node && target.contains(ev.relatedTarget)) return;
     hideTooltip();
-  });
+  }, true);
   document.addEventListener("focusin", (ev) => {
     const target = tooltipTargetFromEvent(ev);
-    if (target) showTooltipFor(target);
+    if (target && target.matches(":focus-visible")) showTooltipFor(target);
   });
   document.addEventListener("focusout", (ev) => {
     const target = tooltipTargetFromEvent(ev);
     if (target && target === activeTooltipTarget) hideTooltip();
   });
+  let resizeSyncTimer = null;
   document.addEventListener("click", hideTooltip, true);
-  window.addEventListener("scroll", hideTooltip, true);
-  window.addEventListener("resize", hideTooltip);
+  document.addEventListener("pointerdown", hideTooltip, true);
+  document.documentElement.addEventListener("pointerleave", hideTooltip);
+  window.addEventListener("blur", hideTooltip);
+  window.addEventListener("scroll", () => {
+    hideTooltip();
+    closeActionBarPopover();
+  }, true);
+  window.addEventListener("resize", () => {
+    hideTooltip();
+    closeActionBarPopover();
+    if (resizeSyncTimer) clearTimeout(resizeSyncTimer);
+    resizeSyncTimer = setTimeout(() => {
+      resizeSyncTimer = null;
+      syncAllActionBars();
+    }, 150);
+  });
 
   function updateActiveBackendFromEngine(engine) {
     if (!engine) return;
@@ -1272,6 +1569,20 @@
     );
   }
 
+  // Shield X's React player from synthetic events fired during off-screen frame sampling.
+  for (const evtName of ["play", "playing", "pause", "seeking", "seeked", "timeupdate", "volumechange", "waiting"]) {
+    document.addEventListener(
+      evtName,
+      (ev) => {
+        const t = ev.target;
+        if (t instanceof HTMLVideoElement && t.dataset.dr2gSampling === "1") {
+          ev.stopImmediatePropagation();
+        }
+      },
+      true
+    );
+  }
+
   // Hard playback freeze: pause immediately if X starts a <video> inside a locked container or keyword-blocked tweet.
   for (const evtName of ["play", "playing", "canplay", "timeupdate"]) {
     document.addEventListener(
@@ -1283,7 +1594,11 @@
           t.closest(".dr2g-video-locked, .dr2g-tweet-keyword-blocked") &&
           t.dataset.dr2gSampling !== "1"
         ) {
+          if (evtName === "play" || evtName === "playing" || !t.paused) {
+            t.dataset.dr2gWantPlay = "1";
+          }
           if (!t.paused) t.pause();
+          ev.stopImmediatePropagation();
         }
       },
       true
@@ -1303,6 +1618,15 @@
     if (trigger && trigger.parentElement && trigger.parentElement.querySelector("video")) {
       return trigger.parentElement;
     }
+    const isStop = (el) => !el || el.matches('article, [data-testid="tweet"], main, body, html');
+    if (img instanceof HTMLVideoElement) {
+      return img.parentElement && !isStop(img.parentElement) ? img.parentElement : null;
+    }
+    let cur = img.parentElement;
+    for (let i = 0; i < 4 && cur && !isStop(cur); i++) {
+      if (cur.querySelector("video")) return cur;
+      cur = cur.parentElement;
+    }
     return null;
   }
 
@@ -1311,6 +1635,15 @@
     container.classList.remove("dr2g-video-locked");
     container.querySelectorAll("video, img").forEach((v) => {
       v.classList.remove("dr2g-blur", "dr2g-pending-blur");
+      if (v instanceof HTMLVideoElement && v.dataset.dr2gWantPlay === "1" && v.dataset.dr2gSampling !== "1") {
+        delete v.dataset.dr2gWantPlay;
+        if (v.paused && !v.closest(".dr2g-tweet-keyword-blocked")) {
+          const r = v.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && r.top < window.innerHeight && r.bottom > 0) {
+            v.play().catch(() => {});
+          }
+        }
+      }
     });
   }
 
@@ -1369,7 +1702,10 @@
       st.lockedContainers.add(container);
       container.classList.add("dr2g-video-locked");
       container.querySelectorAll("video").forEach((v) => {
-        if (!v.paused) v.pause();
+        if (!v.paused && v.dataset.dr2gSampling !== "1") {
+          v.dataset.dr2gWantPlay = "1";
+          v.pause();
+        }
       });
     } else if (container) {
       unlockContainer(container);
@@ -1447,8 +1783,17 @@
         st.frameStats.count === 0 &&
         UNCHECKED_STATUSES.has(st.frameStats.status);
       if (isScoreBlock || isUncheckedBlock) {
-        st.revealed = !st.revealed;
+        const nextRevealed = !st.revealed;
+        st.revealed = nextRevealed;
         applyVisualState(img);
+        for (const other of trackedEls) {
+          if (other === img) continue;
+          const ost = tracked.get(other);
+          if (ost && ost.mediaKey === st.mediaKey && ost.controls && ost.controls.parentElement === host) {
+            ost.revealed = nextRevealed;
+            applyVisualState(other);
+          }
+        }
       }
     });
 
@@ -1497,16 +1842,21 @@
       toggleReport(img, "fn");
     });
 
+    const subrow = document.createElement("div");
+    subrow.className = "dr2g-subrow";
+    subrow.appendChild(retryBtn);
+    subrow.appendChild(trustBtn);
+    subrow.appendChild(reportFpBtn);
+    subrow.appendChild(reportFnBtn);
+
     controls.appendChild(badge);
-    controls.appendChild(retryBtn);
-    controls.appendChild(trustBtn);
-    controls.appendChild(reportFpBtn);
-    controls.appendChild(reportFnBtn);
+    controls.appendChild(subrow);
     pruneHostControls(host, null);
     host.appendChild(controls);
     if (state) {
       state.controls = controls;
       state.badge = badge;
+      state.subrow = subrow;
       state.retryBtn = retryBtn;
       state.trustBtn = trustBtn;
       state.reportFpBtn = reportFpBtn;
@@ -1640,12 +1990,14 @@
     };
     setReportedState(mediaKey, verdict, true);
     syncReportButtons(st);
+    syncActionBarForEl(img);
     showToast("Sending report…");
     if (chrome.runtime && chrome.runtime.id) {
       chrome.runtime.sendMessage({ type: "SUBMIT_REPORT", payload }, (resp) => {
         if (chrome.runtime.lastError || !resp || !resp.ok) {
           setReportedState(mediaKey, verdict, false);
           syncReportButtons(st);
+          syncActionBarForEl(img);
           showToast(formatReportError(resp, "Report"), true);
         } else {
           showToast(verdict === "fp" ? "Reported as not a spoiler" : "Reported as missed spoiler");
@@ -1662,6 +2014,7 @@
     if (!mediaKey) return false;
     setReportedState(mediaKey, verdict, false);
     syncReportButtons(st);
+    syncActionBarForEl(img);
     showToast("Removing report…");
     if (chrome.runtime && chrome.runtime.id) {
       chrome.runtime.sendMessage(
@@ -1670,6 +2023,7 @@
           if (chrome.runtime.lastError || !resp || !resp.ok) {
             setReportedState(mediaKey, verdict, true);
             syncReportButtons(st);
+            syncActionBarForEl(img);
             showToast(formatReportError(resp, "Undo"), true);
           } else {
             showToast("Report removed");
@@ -1723,9 +2077,16 @@
     const compact = isCompactMediaTarget(img, host, st);
     if (st.controls) {
       st.controls.classList.toggle("dr2g-controls-compact", compact);
-      st.controls.classList.remove("dr2g-controls-compact-center");
+      st.controls.classList.remove(
+        "dr2g-controls-compact-center",
+        "dr2g-controls-centered",
+        "dr2g-safe-hidden-mode"
+      );
     }
 
+    if (activeTooltipTarget && st.controls && st.controls.contains(activeTooltipTarget)) {
+      hideTooltip();
+    }
     if (!settings.enabled) {
       img.classList.remove("dr2g-blur", "dr2g-pending-blur");
       setContainerVideoLock(img, container, false);
@@ -1892,6 +2253,8 @@
       recordSpoilerBlocked(`media:${st.mediaKey}`);
       if (st.controls && compact) {
         st.controls.classList.add("dr2g-controls-compact-center");
+      } else if (st.controls && !settings.useLegacyBadges) {
+        st.controls.classList.add("dr2g-controls-centered");
       }
       if (badge) {
         badge.className = "dr2g-badge dr2g-blocked";
@@ -1927,6 +2290,8 @@
       setContainerVideoLock(img, container, true);
       if (st.controls && compact) {
         st.controls.classList.add("dr2g-controls-compact-center");
+      } else if (st.controls && !settings.useLegacyBadges) {
+        st.controls.classList.add("dr2g-controls-centered");
       }
       if (badge) {
         const lbl = uncheckedLabelForStatus(fs.status);
@@ -1965,23 +2330,36 @@
     } else {
       img.classList.remove("dr2g-blur");
       setContainerVideoLock(img, container, false);
-      if (badge) {
-        if (st.kind === "avatar") {
+      const canShowSafeReport = st.kind !== "avatar" && !compact;
+      if (!settings.useLegacyBadges && !settings.showBadges) {
+        if (st.controls) st.controls.classList.add("dr2g-safe-hidden-mode");
+        if (badge) {
           badge.className = "dr2g-badge dr2g-hidden";
-        } else {
-          badge.className = "dr2g-badge dr2g-allow";
-          badge.textContent = `${effectiveScore.toFixed(2)}${!compact && showDetails ? timingTag : ""}`;
-          setTooltip(
-            badge,
-            showDetails
-              ? `Not a spoiler (${st.kind}): score ${effectiveScore.toFixed(4)} is below ${thr.toFixed(4)}${timingNote}.`
-              : "Not a spoiler."
-          );
+          badge.textContent = "";
         }
+        updateSubButtons(st, false, false, false, false);
+      } else {
+        if (badge) {
+          if (st.kind === "avatar") {
+            badge.className = "dr2g-badge dr2g-hidden";
+          } else {
+            badge.className = "dr2g-badge dr2g-allow";
+            badge.textContent = `${effectiveScore.toFixed(2)}${!compact && showDetails ? timingTag : ""}`;
+            setTooltip(
+              badge,
+              showDetails
+                ? `Not a spoiler (${st.kind}): score ${effectiveScore.toFixed(4)} is below ${thr.toFixed(4)}${timingNote}.`
+                : "Not a spoiler."
+            );
+          }
+        }
+        const anchor = resolveLiveAnchor(img);
+        const inTweetArticle = !!(anchor && anchor.closest('article, [data-testid="tweet"]'));
+        updateSubButtons(st, false, false, false, canShowSafeReport && (settings.useLegacyBadges || !inTweetArticle));
       }
-      updateSubButtons(st, false, false, false, st.kind !== "avatar" && !compact);
     }
     syncTweetTextBlurForEl(img);
+    syncActionBarForEl(img);
   }
 
   function waitForVideoEvent(video, eventName, timeoutMs) {
@@ -1991,12 +2369,14 @@
         if (done) return;
         done = true;
         clearTimeout(timer);
-        video.removeEventListener(eventName, onEv);
+        window.removeEventListener(eventName, onEv, true);
         resolve(ok);
       };
-      const onEv = () => finish(true);
+      const onEv = (ev) => {
+        if (ev.target === video) finish(true);
+      };
       const timer = setTimeout(() => finish(false), timeoutMs);
-      video.addEventListener(eventName, onEv, { once: true });
+      window.addEventListener(eventName, onEv, true);
     });
   }
 
@@ -2026,7 +2406,7 @@
     const videos = container.querySelectorAll("video");
     for (const v of videos) {
       if (v.dataset.dr2gSampling === "1") continue;
-      if (v.paused || v.currentTime < 0.1) continue;
+      if (v.paused) continue;
       const rect = v.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && rect.top <= window.innerHeight + 50 && rect.bottom >= -50) {
         return true;
@@ -2163,6 +2543,13 @@
       return { frames: [], targetCount: 0, timedOut: 0, status: "playing_skip", captureMs: performance.now() - t0 };
     }
 
+    // Fast path: sample direct MP4 / GIF videos off-DOM without touching the live <video>.
+    const directSrc = video.currentSrc || video.getAttribute("src") || "";
+    if (directSrc.startsWith("https://video.twimg.com/")) {
+      const blobRes = await captureViaBlobVideo(directSrc, t0);
+      if (blobRes.frames.length > 0) return blobRes;
+    }
+
     const origTime = video.currentTime;
     const origPaused = video.paused;
     const origMuted = video.muted;
@@ -2173,34 +2560,21 @@
     let timedOut = 0;
     let prevDataUrl = null;
     let consecutiveTimeouts = 0;
-    let initiatedPlay = false;
-    let externalPlay = false;
-    const onExternalPlay = () => {
-      if (!initiatedPlay) {
-        externalPlay = true;
-      }
-    };
 
     try {
       video.dataset.dr2gSampling = "1";
-      video.addEventListener("play", onExternalPlay);
       video.muted = true;
       // Off-screen X MSE videos start at readyState=0 / duration=NaN until play() kicks loading
       if (video.readyState < 2) {
         if (video.paused) {
-          initiatedPlay = true;
           await Promise.race([
             video.play().catch(() => {}),
             new Promise((r) => setTimeout(r, 1500)),
           ]);
-          initiatedPlay = false;
         }
         if (video.readyState < 2) {
           await waitForVideoEvent(video, "loadeddata", 3000);
         }
-      }
-      if (!force && externalPlay) {
-        return { frames: [], targetCount: 0, timedOut: 0, status: "playing_skip", captureMs: performance.now() - t0 };
       }
       if (!video.videoWidth || !video.videoHeight) {
         return { frames: [], targetCount: 0, timedOut: 0, status: "not_ready", captureMs: performance.now() - t0 };
@@ -2225,11 +2599,6 @@
         didSeek = true;
         const maxT = Math.max(0.1, dur - 0.1);
         for (const frac of fractions) {
-          if (!force && externalPlay) {
-            status = "playing_skip";
-            frames.length = 0;
-            break;
-          }
           const target = Math.min(maxT, Math.max(0.05, dur * frac));
           if (Math.abs(video.currentTime - target) > 0.05) {
             video.currentTime = target;
@@ -2264,27 +2633,31 @@
         }
       }
     } finally {
-      video.removeEventListener("play", onExternalPlay);
-      delete video.dataset.dr2gSampling;
-      if (!externalPlay) {
-        if (didSeek || video.currentTime !== origTime) {
-          try {
-            video.currentTime = origTime < 0.1 ? 0 : origTime;
-          } catch {
-            // ignore restore error
+      if (didSeek || video.currentTime !== origTime) {
+        try {
+          video.currentTime = origTime < 0.1 ? 0 : origTime;
+          if (didSeek) {
+            await waitForVideoEvent(video, "seeked", 250);
           }
-        }
-        if (origPaused) {
-          video.pause();
+        } catch {
+          // ignore restore error
         }
       }
+      if (origPaused) {
+        video.pause();
+      }
       video.muted = origMuted;
-    }
-
-    if (status === "cors") {
-      const directSrc = video.currentSrc || video.getAttribute("src") || "";
-      if (directSrc.startsWith("https://video.twimg.com/")) {
-        return await captureViaBlobVideo(directSrc, t0);
+      delete video.dataset.dr2gSampling;
+      if (
+        video.dataset.dr2gWantPlay === "1" &&
+        video.paused &&
+        !video.closest(".dr2g-video-locked, .dr2g-tweet-keyword-blocked")
+      ) {
+        delete video.dataset.dr2gWantPlay;
+        const r = video.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.top < window.innerHeight && r.bottom > 0) {
+          video.play().catch(() => {});
+        }
       }
     }
 
@@ -2901,10 +3274,14 @@
     // First run instant keyword filtering on tweets so matched posts blur immediately and skip visual detection.
     if (root instanceof Element) {
       const parentArticle = root.closest('article, [data-testid="tweet"]');
-      if (parentArticle) evaluateTweetKeywords(parentArticle);
+      if (parentArticle) {
+        evaluateTweetKeywords(parentArticle);
+        syncActionBarForArticle(parentArticle);
+      }
       const articles = root.querySelectorAll('article, [data-testid="tweet"]');
       for (const article of articles) {
         evaluateTweetKeywords(article);
+        syncActionBarForArticle(article);
       }
       const parentSide = root.closest(SIDEBAR_ITEM_SELECTOR);
       if (parentSide) evaluateSidebarKeywordItem(parentSide);
@@ -2971,6 +3348,7 @@
         maybeCheckVideoFrames(img);
       }
     }
+    syncAllActionBars();
   }
 
   const io = new IntersectionObserver(
@@ -2991,7 +3369,7 @@
   function isOwnUiNode(node) {
     if (!(node instanceof Element)) return false;
     return !!node.closest(
-      ".dr2g-controls, .dr2g-tweet-controls, .dr2g-sidebar-controls, .dr2g-tooltip, .dr2g-toast, .dr2g-dl-toast"
+      ".dr2g-controls, .dr2g-tweet-controls, .dr2g-sidebar-controls, .dr2g-actionbar-slot, .dr2g-actionbar-popover, .dr2g-tooltip, .dr2g-toast, .dr2g-dl-toast"
     );
   }
 
@@ -3141,6 +3519,22 @@
     }
   }
 
+  const pendingActionBarArticles = new Set();
+  let pendingActionBarRaf = 0;
+
+  function flushActionBarArticles() {
+    pendingActionBarRaf = 0;
+    if (!settings.enabled || settings.useLegacyBadges || pendingActionBarArticles.size === 0) {
+      pendingActionBarArticles.clear();
+      return;
+    }
+    const articles = Array.from(pendingActionBarArticles);
+    pendingActionBarArticles.clear();
+    for (const article of articles) {
+      if (article.isConnected) syncActionBarForArticle(article);
+    }
+  }
+
   const mo = new MutationObserver((mutations) => {
     if (!settings.enabled) return;
     for (const m of mutations) {
@@ -3152,6 +3546,30 @@
         processVideoPoster(m.target);
         continue;
       }
+      if (m.type === "childList" && !settings.useLegacyBadges) {
+        for (const node of m.removedNodes) {
+          if (
+            node instanceof Element &&
+            (node.classList.contains("dr2g-actionbar-slot") ||
+              (node.querySelector && node.querySelector(".dr2g-actionbar-slot")))
+          ) {
+            const parentArticle =
+              m.target instanceof Element
+                ? m.target.closest('article, [data-testid="tweet"]')
+                : null;
+            if (parentArticle) pendingActionBarArticles.add(parentArticle);
+          }
+        }
+        if (m.target instanceof Element) {
+          const parentArticle = m.target.closest('article, [data-testid="tweet"]');
+          if (parentArticle && actionBarArticles.has(parentArticle)) {
+            const entry = actionBarSlots.get(parentArticle);
+            if (!entry || !entry.slot || !entry.slot.isConnected) {
+              pendingActionBarArticles.add(parentArticle);
+            }
+          }
+        }
+      }
       for (const node of m.addedNodes) {
         if (node instanceof HTMLElement && !isOwnUiNode(node)) {
           pendingAddedNodes.add(node);
@@ -3160,6 +3578,9 @@
     }
     if (pendingAddedNodes.size > 0 && !pendingScanRaf) {
       pendingScanRaf = requestAnimationFrame(flushAddedNodes);
+    }
+    if (pendingActionBarArticles.size > 0 && !pendingActionBarRaf) {
+      pendingActionBarRaf = requestAnimationFrame(flushActionBarArticles);
     }
   });
 
@@ -3194,6 +3615,7 @@
         useDr2JpPreset: settings.useDr2JpPreset,
         filterUsernames: settings.filterUsernames,
         includeProfileIcons: settings.includeProfileIcons,
+        useLegacyBadges: settings.useLegacyBadges,
       });
     }
     rebuildTrustedHandleSet();

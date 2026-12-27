@@ -496,7 +496,7 @@ async function submitReport(payload) {
   };
 
   const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const extVersion = (manifest && manifest.version) || "1.0.3";
+  const extVersion = (manifest && manifest.version) || "1.1.0";
   const remoteReportBase = typeof REPORT_API_URL === "string" ? REPORT_API_URL.trim().replace(/\/+$/, "") : "";
   let uploaded = false;
   let uploadStatus = null;
@@ -556,7 +556,7 @@ async function removeReport(payload) {
   if (remoteReportBase) {
     try {
       const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-      const extVersion = (manifest && manifest.version) || "1.0.3";
+      const extVersion = (manifest && manifest.version) || "1.1.0";
       const res = await fetchWithTimeout(
         `${remoteReportBase}/v1/report`,
         {

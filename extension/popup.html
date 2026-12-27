@@ -219,9 +219,16 @@
               <label class="flex items-start justify-between gap-3 cursor-pointer">
                 <span class="flex flex-col gap-0.5">
                   <span class="text-sm leading-snug">Always show score badges</span>
-                  <span class="text-xs text-base-content/70">Keeps badges visible instead of showing them on hover.</span>
+                  <span class="text-xs text-base-content/70">Shows score badges on safe media instead of only the tweet report button.</span>
                 </span>
                 <input type="checkbox" id="showBadges" class="toggle toggle-primary mt-0.5" />
+              </label>
+              <label class="flex items-start justify-between gap-3 cursor-pointer">
+                <span class="flex flex-col gap-0.5">
+                  <span class="text-sm leading-snug">Use classic media badges</span>
+                  <span class="text-xs text-base-content/70">Uses top-left badges on media instead of the action bar button and centered blur.</span>
+                </span>
+                <input type="checkbox" id="useLegacyBadges" class="toggle toggle-primary mt-0.5" />
               </label>
               <div class="flex items-center justify-between gap-3">
                 <label for="badgeVerbosity" class="flex flex-col gap-0.5 cursor-pointer">
@@ -308,7 +315,7 @@
       <div class="modal-box max-w-[388px] p-4 border border-base-300 bg-base-100">
         <div class="flex items-center justify-between gap-2 pb-2 border-b border-base-300">
           <h3 class="text-sm font-bold">Changelog</h3>
-          <span id="changelogVersionBadge" class="badge badge-xs badge-primary font-mono">v1.0.3</span>
+          <span id="changelogVersionBadge" class="badge badge-xs badge-primary font-mono">v1.1.0</span>
         </div>
         <div id="changelogBody" class="flex flex-col gap-3 py-3 max-h-64 overflow-y-auto text-xs"></div>
         <div class="modal-action mt-1">

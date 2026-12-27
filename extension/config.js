@@ -202,6 +202,18 @@
 
   const CHANGELOG = [
     {
+      version: "1.1.0",
+      date: "2026-12-27",
+      changes: [
+        "Safe posts stay clean now. To report a missed spoiler, tap the gavel button under the post. If there's more than one image or video, you can pick which one.",
+        "Blurred posts have a cleaner look, with the button in the middle. Once you show one, it shrinks to a small Hide button in the top left.",
+        "Miss the old top-left badges? Turn on \"Classic badges\" in Extras.",
+        "Fixed GIFs and videos staying blurred after you clicked Show.",
+        "Fixed videos pausing or restarting while being checked.",
+        "Fixed the hard-to-read \"Not a spoiler\" hover and tooltips getting stuck.",
+      ],
+    },
+    {
       version: "1.0.3",
       date: "2026-12-27",
       changes: [
@@ -258,6 +270,7 @@
     customKeywords: [],
     showPresetThresholds: false,
     showBadges: false,
+    useLegacyBadges: false,
     badgeVerbosity: "simple",
     hideWhileScanning: true,
     includeVideoThumbs: true,
@@ -385,6 +398,10 @@
     }
     if (typeof base.includeProfileIcons !== "boolean") {
       base.includeProfileIcons = false;
+      prefMigrated = true;
+    }
+    if (typeof base.useLegacyBadges !== "boolean") {
+      base.useLegacyBadges = false;
       prefMigrated = true;
     }
     if (typeof base.useCompanionApp !== "boolean") {
