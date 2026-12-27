@@ -50,7 +50,6 @@
   const MODEL_HF_REPO = "https://huggingface.co/merdified/danganguard";
   const MODEL_REMOTE_BASE_URL = `${MODEL_HF_REPO}/resolve/main/v1`;
   const GITHUB_REPO = "merdified/danganguard-extension";
-  const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
   const GITHUB_ISSUES_URL = `https://github.com/${GITHUB_REPO}/issues/new/choose`;
   // Set to deployed Cloudflare Worker URL (e.g. https://danganguard-reports.<subdomain>.workers.dev)
   // and add that origin to manifest.json host_permissions.
@@ -424,7 +423,6 @@
     MODEL_HF_REPO,
     MODEL_REMOTE_BASE_URL,
     GITHUB_REPO,
-    GITHUB_RELEASES_URL,
     GITHUB_ISSUES_URL,
     REPORT_API_URL,
     DONATE_URL,

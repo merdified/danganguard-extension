@@ -17,6 +17,7 @@ const REPORTS_MAX_ITEMS = 500;
 const REPORT_API_TIMEOUT_MS = 6000;
 const BLOCKED_STATS_KEY = "dr2g_blocked_stats";
 const BLOCKED_RECENT_KEYS_MAX = 200;
+const PENDING_CHANGELOG_VERSION_KEY = "dr2g_pending_changelog_version";
 
 let cachedProbe = null;
 let cachedProbeAt = 0;
@@ -24,6 +25,18 @@ let creatingOffscreen = null;
 let blockedStatsChain = Promise.resolve();
 let latestDownloadProgress = null;
 const xTabIds = new Set();
+
+if (chrome.runtime && chrome.runtime.onInstalled) {
+  chrome.runtime.onInstalled.addListener((details) => {
+    if (details && details.reason === "update") {
+      const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
+      const version = (manifest && manifest.version) || "";
+      if (version) {
+        chrome.storage.local.set({ [PENDING_CHANGELOG_VERSION_KEY]: version });
+      }
+    }
+  });
+}
 
 if (chrome.tabs && chrome.tabs.onRemoved) {
   chrome.tabs.onRemoved.addListener((tabId) => {

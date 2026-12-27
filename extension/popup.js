@@ -4,7 +4,6 @@ const {
   DR2_CAST_KEYWORDS,
   DR2_JP_CAST_KEYWORDS,
   CHANGELOG,
-  GITHUB_RELEASES_URL,
   GITHUB_ISSUES_URL,
   DONATE_URL,
   DONATE_PROMPT_THRESHOLD,
@@ -568,9 +567,6 @@ const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
 if (manifest && manifest.version) {
   if (el("changelogVersionBadge")) el("changelogVersionBadge").textContent = `v${manifest.version}`;
 }
-if (GITHUB_RELEASES_URL) {
-  if (el("changelogReleasesLink")) el("changelogReleasesLink").href = GITHUB_RELEASES_URL;
-}
 if (GITHUB_ISSUES_URL && el("reportBugLink")) {
   el("reportBugLink").href = GITHUB_ISSUES_URL;
 }
@@ -770,7 +766,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (
       k === "dr2g_reports" ||
       k === "dr2g_blocked_stats" ||
-      k === "dr2g_donate_prompt_dismissed"
+      k === "dr2g_donate_prompt_dismissed" ||
+      k === "dr2g_pending_changelog_version"
     ) {
       continue;
     }
@@ -782,5 +779,20 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+function maybeShowStartupModal() {
+  chrome.storage.local.get({ dr2g_pending_changelog_version: "" }, (stored) => {
+    const pendingVersion =
+      stored && typeof stored.dr2g_pending_changelog_version === "string"
+        ? stored.dr2g_pending_changelog_version
+        : "";
+    if (pendingVersion) {
+      chrome.storage.local.remove("dr2g_pending_changelog_version");
+      openChangelog();
+      return;
+    }
+    maybeShowOneTimeDonateModal();
+  });
+}
+
 refreshEngineStatus({ force: true, forceReinit: false });
-maybeShowOneTimeDonateModal();
+maybeShowStartupModal();
