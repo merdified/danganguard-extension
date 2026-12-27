@@ -1862,24 +1862,28 @@
     })();
 
     if (framesChecking && settings.hideWhileScanning && !st.revealed && !isUncheckedBlock) {
-      img.classList.remove("dr2g-blur");
-      img.classList.add("dr2g-pending-blur");
-      setContainerVideoLock(img, container, true);
-      if (badge) {
-        badge.className = "dr2g-badge dr2g-scan";
-        badge.textContent = showDetails
-          ? `${st.score.toFixed(2)} · Checking frames…`
-          : "Checking frames…";
-        setTooltip(
-          badge,
-          showDetails
-            ? `Thumbnail is clear (${st.score.toFixed(4)}). Checking video frames…`
-            : "Checking video frames…"
-        );
+      // Never freeze a video that is already actively playing on screen (e.g. a
+      // duplicate view sharing the same mediaKey while another copy is queued).
+      if (!isVideoActivelyPlayingOnScreen(container)) {
+        img.classList.remove("dr2g-blur");
+        img.classList.add("dr2g-pending-blur");
+        setContainerVideoLock(img, container, true);
+        if (badge) {
+          badge.className = "dr2g-badge dr2g-scan";
+          badge.textContent = showDetails
+            ? `${st.score.toFixed(2)} · Checking frames…`
+            : "Checking frames…";
+          setTooltip(
+            badge,
+            showDetails
+              ? `Thumbnail is clear (${st.score.toFixed(4)}). Checking video frames…`
+              : "Checking video frames…"
+          );
+        }
+        updateSubButtons(st, false, false);
+        syncTweetTextBlurForEl(img);
+        return;
       }
-      updateSubButtons(st, false, false);
-      syncTweetTextBlurForEl(img);
-      return;
     }
 
     if (blocked && !st.revealed) {
@@ -2015,6 +2019,20 @@
       if (err && err.name === "SecurityError") return { dataUrl: null, error: "cors" };
       return { dataUrl: null, error: String(err) };
     }
+  }
+
+  function isVideoActivelyPlayingOnScreen(container) {
+    if (!container) return false;
+    const videos = container.querySelectorAll("video");
+    for (const v of videos) {
+      if (v.dataset.dr2gSampling === "1") continue;
+      if (v.paused || v.currentTime < 0.1) continue;
+      const rect = v.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && rect.top <= window.innerHeight + 50 && rect.bottom >= -50) {
+        return true;
+      }
+    }
+    return false;
   }
 
   function isOffscreenOrUnstarted(video) {
@@ -2155,22 +2173,34 @@
     let timedOut = 0;
     let prevDataUrl = null;
     let consecutiveTimeouts = 0;
+    let initiatedPlay = false;
+    let externalPlay = false;
+    const onExternalPlay = () => {
+      if (!initiatedPlay) {
+        externalPlay = true;
+      }
+    };
 
     try {
+      video.dataset.dr2gSampling = "1";
+      video.addEventListener("play", onExternalPlay);
       video.muted = true;
       // Off-screen X MSE videos start at readyState=0 / duration=NaN until play() kicks loading
       if (video.readyState < 2) {
-        video.dataset.dr2gSampling = "1";
         if (video.paused) {
+          initiatedPlay = true;
           await Promise.race([
             video.play().catch(() => {}),
             new Promise((r) => setTimeout(r, 1500)),
           ]);
+          initiatedPlay = false;
         }
         if (video.readyState < 2) {
           await waitForVideoEvent(video, "loadeddata", 3000);
         }
-        delete video.dataset.dr2gSampling;
+      }
+      if (!force && externalPlay) {
+        return { frames: [], targetCount: 0, timedOut: 0, status: "playing_skip", captureMs: performance.now() - t0 };
       }
       if (!video.videoWidth || !video.videoHeight) {
         return { frames: [], targetCount: 0, timedOut: 0, status: "not_ready", captureMs: performance.now() - t0 };
@@ -2195,6 +2225,11 @@
         didSeek = true;
         const maxT = Math.max(0.1, dur - 0.1);
         for (const frac of fractions) {
+          if (!force && externalPlay) {
+            status = "playing_skip";
+            frames.length = 0;
+            break;
+          }
           const target = Math.min(maxT, Math.max(0.05, dur * frac));
           if (Math.abs(video.currentTime - target) > 0.05) {
             video.currentTime = target;
@@ -2229,16 +2264,19 @@
         }
       }
     } finally {
+      video.removeEventListener("play", onExternalPlay);
       delete video.dataset.dr2gSampling;
-      if (didSeek || video.currentTime !== origTime) {
-        try {
-          video.currentTime = origTime < 0.1 ? 0 : origTime;
-        } catch {
-          // ignore restore error
+      if (!externalPlay) {
+        if (didSeek || video.currentTime !== origTime) {
+          try {
+            video.currentTime = origTime < 0.1 ? 0 : origTime;
+          } catch {
+            // ignore restore error
+          }
         }
-      }
-      if (origPaused) {
-        video.pause();
+        if (origPaused) {
+          video.pause();
+        }
       }
       video.muted = origMuted;
     }

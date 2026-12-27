@@ -202,6 +202,13 @@
 
   const CHANGELOG = [
     {
+      version: "1.0.3",
+      date: "2026-12-27",
+      changes: [
+        "Fixed an issue where videos on X could sometimes pause or restart while being checked.",
+      ],
+    },
+    {
       version: "1.0.2",
       date: "2026-12-26",
       changes: [
