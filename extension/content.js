@@ -1469,6 +1469,19 @@
 
   const ALLOWED_PATH_RE = /^\/(media|amplify_video_thumb|tweet_video_thumb|ext_tw_video_thumb|card_img|profile_images|profile_banners)\//;
   const EXCLUDED_PATH_RE = /^\/(emoji|semantic_core_img)\//;
+  const VIDEO_CONTAINER_SELECTOR =
+    'div[role="group"][aria-label="Video"], div[role="group"][aria-label="Embedded video"], div[role="group"][aria-label="GIF"], div[role="group"][aria-label="Animated GIF"], [data-testid="videoPlayer"], [data-testid="videoComponent"]';
+
+  function isVideoThumbnailImg(img) {
+    if (!(img instanceof HTMLImageElement)) return false;
+    if ((img.getAttribute("alt") || "").trim() === "Video thumbnail") return true;
+    if (img.closest(VIDEO_CONTAINER_SELECTOR)) return true;
+    const trigger = img.closest('div[data-slot="xds-context-menu-trigger"]');
+    if (trigger && trigger.parentElement && trigger.parentElement.querySelector(":scope > video")) {
+      return true;
+    }
+    return false;
+  }
 
   function classifyKind(img) {
     const rawSrc = img.currentSrc || img.getAttribute("src") || "";
@@ -1508,7 +1521,12 @@
     // Skip tiny icons; note quote-tweet thumbnails can be 96x96 so 48px is a safe floor
     if (w > 0 && h > 0 && w < 48 && h < 48) return null;
 
-    if (parsed.pathname.startsWith("/media/")) return "photo";
+    if (parsed.pathname.startsWith("/media/")) {
+      if (isVideoThumbnailImg(img)) {
+        return settings.includeVideoThumbs || settings.multiFrameVideo ? "video_thumb" : null;
+      }
+      return "photo";
+    }
     if (parsed.pathname.startsWith("/profile_banners/")) return "banner";
     if (
       parsed.pathname.startsWith("/amplify_video_thumb/") ||
@@ -1611,9 +1629,7 @@
   // NOTE: X.com nests an INNER div[data-press-control][data-slot="xds-context-menu-trigger"]
   // that is a SIBLING of <video> — never match div[data-press-control] directly!
   function findVideoContainer(img) {
-    const outer = img.closest(
-      'div[role="group"][aria-label="Video"], div[role="group"][aria-label="Embedded video"], div[role="group"][aria-label="GIF"], div[role="group"][aria-label="Animated GIF"], [data-testid="videoPlayer"], [data-testid="videoComponent"]'
-    );
+    const outer = img.closest(VIDEO_CONTAINER_SELECTOR);
     if (outer) return outer;
     // Promoted/ad video cards omit role="group" — parent of xds-context-menu-trigger wraps both
     const trigger = img.closest('div[data-slot="xds-context-menu-trigger"]');
@@ -3385,7 +3401,8 @@
       }
       const existingImgs = container.querySelectorAll("img");
       for (const im of existingImgs) {
-        if (tracked.has(im)) return;
+        const imSt = tracked.get(im);
+        if (imSt && imSt.kind === "video_thumb") return;
       }
     }
 
@@ -3499,7 +3516,8 @@
         }
         let hasTrackedImg = false;
         for (const im of container.querySelectorAll("img")) {
-          if (tracked.has(im)) {
+          const imSt = tracked.get(im);
+          if (imSt && imSt.kind === "video_thumb") {
             hasTrackedImg = true;
             break;
           }
@@ -3685,13 +3703,10 @@
       if (inArticle && !hasMediaOrText) continue;
       scanRoot(node);
       if (node.tagName === "VIDEO" || node.querySelector("video")) {
-        const wrapper =
-          node.closest(
-            'div[role="group"][aria-label="Video"], div[role="group"][aria-label="Embedded video"], div[role="group"][aria-label="GIF"], div[role="group"][aria-label="Animated GIF"], [data-testid="videoPlayer"], [data-testid="videoComponent"]'
-          ) || node.parentElement;
+        const wrapper = node.closest(VIDEO_CONTAINER_SELECTOR) || node.parentElement;
         if (wrapper) {
           const thumb = wrapper.querySelector(
-            'img[alt="Video thumbnail"], img[src*="amplify_video_thumb"], img[src*="tweet_video_thumb"]'
+            'img[alt="Video thumbnail"], img[src*="amplify_video_thumb"], img[src*="tweet_video_thumb"], img[src*="ext_tw_video_thumb"]'
           );
           if (thumb) {
             const r = thumb.getBoundingClientRect();
@@ -3736,6 +3751,30 @@
       if (m.type === "attributes" && m.target instanceof HTMLVideoElement) {
         processVideoPoster(m.target);
         continue;
+      }
+      if (m.type === "childList" && m.removedNodes.length > 0 && (settings.includeVideoThumbs || settings.multiFrameVideo) && m.target instanceof Element && m.target.isConnected) {
+        let removedNonOwn = false;
+        for (const node of m.removedNodes) {
+          if (node instanceof Element && !isOwnUiNode(node)) {
+            removedNonOwn = true;
+            break;
+          }
+        }
+        if (removedNonOwn) {
+          const videoContainer = m.target.closest(VIDEO_CONTAINER_SELECTOR);
+          if (videoContainer && videoContainer.querySelector("video[poster]")) {
+            const owner = videoContainerOwner.get(videoContainer);
+            const hasLiveOwner = !!(
+              owner &&
+              tracked.has(owner) &&
+              trackedEls.has(owner) &&
+              isTrackedLive(owner, tracked.get(owner))
+            );
+            if (!hasLiveOwner) {
+              pendingAddedNodes.add(videoContainer);
+            }
+          }
+        }
       }
       if (m.type === "childList" && !settings.useLegacyBadges) {
         for (const node of m.removedNodes) {

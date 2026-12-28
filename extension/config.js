@@ -202,6 +202,14 @@
 
   const CHANGELOG = [
     {
+      version: "1.1.3",
+      date: "2026-12-28",
+      changes: [
+        "Fixed some videos on X losing their spoiler blur, unblocking autoplay, or missing the action bar report button once playback starts.",
+        "Added automatic recovery so videos stay protected even when X removes their thumbnail overlay.",
+      ],
+    },
+    {
       version: "1.1.2",
       date: "2026-12-28",
       changes: [
