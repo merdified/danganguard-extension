@@ -907,6 +907,9 @@
       try {
         for (let k = 0; k < toInfer.length; k++) {
           const { i, itemId, isFrame, cacheKey } = toInfer[k];
+          if (k > 0) {
+            await new Promise((r) => setTimeout(r, isFrame ? 16 : 8));
+          }
           const settled = fetched[k];
           if (settled.status !== "fulfilled") {
             stats.errors += 1;

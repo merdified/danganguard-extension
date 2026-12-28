@@ -202,6 +202,15 @@
 
   const CHANGELOG = [
     {
+      version: "1.1.2",
+      date: "2026-12-28",
+      changes: [
+        "Fixed videos randomly pausing, stuttering, or dropping frames while scrolling and watching your timeline.",
+        "Fixed autoplay hijacking active videos or unpausing videos you paused.",
+        "Made video frame checks lighter and asynchronous so scrolling and playback stay smooth.",
+      ],
+    },
+    {
       version: "1.1.1",
       date: "2026-12-28",
       changes: [

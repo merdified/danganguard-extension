@@ -27,9 +27,7 @@
   position: absolute !important;
   inset: 0 !important;
   z-index: 9990 !important;
-  background: rgba(0, 0, 0, 0.55) !important;
-  backdrop-filter: blur(24px) !important;
-  -webkit-backdrop-filter: blur(24px) !important;
+  background: rgba(0, 0, 0, 0.45) !important;
   pointer-events: auto !important;
 }
 
