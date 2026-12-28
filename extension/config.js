@@ -202,6 +202,15 @@
 
   const CHANGELOG = [
     {
+      version: "1.1.1",
+      date: "2026-12-28",
+      changes: [
+        "Fixed videos failing checks and showing \"Unchecked\" while scrolling your timeline.",
+        "Fixed videos staying paused or getting interrupted mid-playback while other videos are checked.",
+        "Prioritized videos on your screen first so they finish checking faster.",
+      ],
+    },
+    {
       version: "1.1.0",
       date: "2026-12-27",
       changes: [
