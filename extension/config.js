@@ -207,6 +207,17 @@
 
   const CHANGELOG = [
     {
+      version: "1.1.4",
+      date: "2026-12-29",
+      changes: [
+        "Detected translated X post text for keyword filtering and text blur.",
+        "Fixed media score mismatches when X recycles timeline posts, Extras toggles not rescanning or untracking right away, and long-session memory leaks.",
+        "Added network timeouts and non-blocking download status so stalled downloads or slow fetches no longer freeze the engine or popup.",
+        "Included English #danganronpa2 / #danganronpa2x2 hashtags in the English preset and reduced false handle keyword matches.",
+        "Improved video frame checks, action-bar report popover rollback and Escape-key support, and kept your Sensitivity preset when clicking Reset extras.",
+      ],
+    },
+    {
       version: "1.1.3",
       date: "2026-12-28",
       changes: [
