@@ -1,10 +1,15 @@
 {
   "name": "danganguard-extension",
   "private": true,
+  "engines": {
+    "node": ">=22.2.0"
+  },
   "scripts": {
     "build:popup-css": "tailwindcss -i ./scripts/popup.tailwind.css -o ./extension/popup.css --minify",
     "sync:ort": "node scripts/sync_ort_vendor.mjs",
-    "pack": "node scripts/pack_zip.mjs"
+    "pack": "node scripts/pack_zip.mjs",
+    "check": "node --check extension/config.js && node --check extension/content_ui.js && node --check extension/content.js && node --check extension/background.js && node --check extension/offscreen.js && node --check extension/popup.js && node --check scripts/pack_zip.mjs && node --check scripts/sync_ort_vendor.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "onnxruntime-web": "1.31.1"
