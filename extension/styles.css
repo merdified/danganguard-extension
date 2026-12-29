@@ -553,13 +553,6 @@
   gap: 10px !important;
 }
 
-.dr2g-dl-toast-pct {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
-  font-size: 11px !important;
-  color: rgba(245, 243, 247, 0.72) !important;
-  font-variant-numeric: tabular-nums !important;
-}
-
 .dr2g-dl-track {
   width: 100% !important;
   height: 5px !important;

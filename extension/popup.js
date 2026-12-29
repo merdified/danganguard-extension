@@ -15,6 +15,7 @@ const {
   normalizeHandle,
   normalizeKeyword,
   migrateSettings,
+  getMigratedStoragePatch,
 } = globalThis.DG_CONFIG;
 
 const el = (id) => document.getElementById(id);
@@ -422,20 +423,7 @@ function loadSettings() {
   chrome.storage.local.get(DEFAULT_SETTINGS, (s) => {
     const { settings, migrated } = migrateSettings(s);
     if (migrated) {
-      chrome.storage.local.set({
-        calibrationVersion: settings.calibrationVersion,
-        threshold: settings.threshold,
-        preset: settings.preset,
-        useCompanionApp: settings.useCompanionApp,
-        browserModelPreference: settings.browserModelPreference,
-        modelThresholds: settings.modelThresholds,
-        modelPresets: settings.modelPresets,
-        customKeywords: settings.customKeywords,
-        useDr2JpPreset: settings.useDr2JpPreset,
-        filterUsernames: settings.filterUsernames,
-        includeProfileIcons: settings.includeProfileIcons,
-        useLegacyBadges: settings.useLegacyBadges,
-      });
+      chrome.storage.local.set(getMigratedStoragePatch(settings));
     }
     applySettingsToUi(settings);
   });
@@ -537,9 +525,11 @@ function refreshEngineStatus({ force = false, forceReinit = false } = {}) {
         const activeLabel = getModelSpec(activeModelId).label || activeModelId;
         modelEl.textContent = activeLabel;
         const companionLine =
-          engine.companionEnabled && !engine.companionOnline
-            ? "\nCompanion app: not detected on 127.0.0.1:8765 (using browser model)"
-            : "";
+          engine.companionEnabled && engine.companionPermitted === false
+            ? "\nCompanion app: permission revoked (toggle off and on in Extras to re-grant)"
+            : engine.companionEnabled && !engine.companionOnline
+              ? "\nCompanion app: not detected on 127.0.0.1:8765 (using browser model)"
+              : "";
         statsEl.textContent =
           `Model: ${activeLabel}  Runtime: ${runtime}\n` +
           `Cross-origin isolated: ${String(!!engine.crossOriginIsolated)}  WASM threads: ${engine.wasmThreads ?? 1}\n` +
@@ -644,8 +634,6 @@ el("retryEngineBtn").addEventListener("click", () => {
 
 el("resetAdvanced").addEventListener("click", () => {
   const defaults = DEFAULT_SETTINGS;
-  const modelThresholds = { ...defaults.modelThresholds };
-  const modelPresets = { ...defaults.modelPresets };
   const patch = {
     useCompanionApp: false,
     showPresetThresholds: defaults.showPresetThresholds,
@@ -655,11 +643,16 @@ el("resetAdvanced").addEventListener("click", () => {
     includeVideoThumbs: defaults.includeVideoThumbs,
     includeCardImages: defaults.includeCardImages,
     includeProfileIcons: defaults.includeProfileIcons,
-    threshold: defaults.threshold,
-    preset: defaults.preset,
-    modelThresholds,
-    modelPresets,
   };
+  const currentPreset = getEffectivePreset(currentSettings, currentModelId);
+  if (currentPreset === "custom") {
+    const modelThresholds = { ...defaults.modelThresholds };
+    const modelPresets = { ...defaults.modelPresets };
+    patch.threshold = defaults.threshold;
+    patch.preset = defaults.preset;
+    patch.modelThresholds = modelThresholds;
+    patch.modelPresets = modelPresets;
+  }
   Object.assign(currentSettings, patch);
   for (const id of ["showPresetThresholds", "showBadges", "useLegacyBadges", "includeVideoThumbs", "includeCardImages", "includeProfileIcons"]) {
     el(id).checked = !!defaults[id];
@@ -759,6 +752,9 @@ el("donateModalCta").addEventListener("click", () => {
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === "OFFSCREEN_PROGRESS" && msg.progress) {
     renderDownloadProgress(msg.progress);
+    if (msg.progress.phase === "ready" || msg.progress.phase === "error") {
+      refreshEngineStatus({ force: false, forceReinit: false });
+    }
   }
 });
 
