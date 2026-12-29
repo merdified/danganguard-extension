@@ -63,6 +63,11 @@
   // Distinctive single names are matched directly; common everyday words (e.g. "soda", "sonia")
   // are matched as full names to minimize false positives on unrelated posts.
   const DR2_CAST_KEYWORDS = [
+    // Hashtags
+    "#danganronpa2",
+    "#danganronpa2x2",
+    "#dr2x2",
+    "#sdr2",
     // Game & series terms
     "danganronpa 2",
     "danganronpa 2x2",
@@ -466,6 +471,224 @@
     return { settings: migratedSettings, migrated: true };
   }
 
+  function getMigratedStoragePatch(settings) {
+    const s = settings || DEFAULT_SETTINGS;
+    return {
+      calibrationVersion: s.calibrationVersion,
+      threshold: s.threshold,
+      preset: s.preset,
+      useCompanionApp: s.useCompanionApp,
+      browserModelPreference: s.browserModelPreference,
+      modelThresholds: s.modelThresholds,
+      modelPresets: s.modelPresets,
+      customKeywords: s.customKeywords,
+      useDr2JpPreset: s.useDr2JpPreset,
+      filterUsernames: s.filterUsernames,
+      includeProfileIcons: s.includeProfileIcons,
+      useLegacyBadges: s.useLegacyBadges,
+    };
+  }
+
+  function parseCompanionUrl(rawUrl) {
+    const raw =
+      typeof rawUrl === "string" && rawUrl.trim() ? rawUrl.trim() : DEFAULT_COMPANION_URL;
+    let u;
+    try {
+      u = new URL(raw);
+    } catch {
+      return null;
+    }
+    if (u.protocol !== "http:") return null;
+    if (u.hostname !== "127.0.0.1" && u.hostname !== "localhost") return null;
+    const baseUrl = u.toString().replace(/\/+$/, "");
+    return {
+      baseUrl,
+      originPattern: `http://${u.hostname}/*`,
+    };
+  }
+
+  function isAllowedTwimgUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
+    try {
+      const u = new URL(rawUrl.trim());
+      return u.protocol === "https:" && u.hostname === "pbs.twimg.com";
+    } catch {
+      return false;
+    }
+  }
+
+  function mediaKeyFromUrl(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      let path = u.pathname;
+      if (u.hostname === "pbs.twimg.com" && path.startsWith("/profile_images/")) {
+        path = path.replace(/_(normal|bigger|mini|200x200|400x400)(\.[a-z0-9]+)$/i, "_400x400$2");
+      }
+      return `${u.origin}${path}`;
+    } catch {
+      return String(urlStr || "").split("?")[0];
+    }
+  }
+
+  function optimizeTwimgUrl(rawUrl) {
+    try {
+      const u = new URL(rawUrl);
+      if (u.hostname === "pbs.twimg.com" && u.pathname.startsWith("/media/")) {
+        const cur = u.searchParams.get("name");
+        if (cur && ["large", "orig", "4096x4096", "medium"].includes(cur)) {
+          u.searchParams.set("name", "small");
+          return u.toString();
+        }
+      }
+      if (u.hostname === "pbs.twimg.com" && u.pathname.startsWith("/profile_images/")) {
+        const nextPath = u.pathname.replace(
+          /_(normal|bigger|mini|200x200)(\.[a-z0-9]+)$/i,
+          "_400x400$2"
+        );
+        if (nextPath !== u.pathname) {
+          u.pathname = nextPath;
+          return u.toString();
+        }
+      }
+    } catch {}
+    return rawUrl;
+  }
+
+  const CJK_RE = /[\u3040-\u30FF\u4E00-\u9FFF]/;
+
+  function normalizeForKeywordMatch(str) {
+    return String(str || "").normalize("NFKC").replace(/×/g, "x").replace(/[’‘]/g, "'");
+  }
+
+  function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function buildKeywordMatchers(keywords) {
+    const list = Array.isArray(keywords) ? keywords : [];
+    if (!list.length) {
+      return {
+        keywordRegex: null,
+        cjkRegex: null,
+        handleSubstrRegex: null,
+        handleBoundedRegex: null,
+      };
+    }
+    const cjk = [];
+    const hashTerms = [];
+    const plainTerms = [];
+    const handleSubstrSet = new Set();
+    const handleBoundedSet = new Set();
+
+    for (const kw of list) {
+      const n = normalizeForKeywordMatch(kw);
+      if (!n) continue;
+      if (CJK_RE.test(n)) {
+        cjk.push(n);
+      } else if (n.startsWith("#")) {
+        hashTerms.push(n);
+      } else {
+        plainTerms.push(n);
+      }
+      const compact = n.replace(/^#/, "").replace(/[\s'’‘・\-_.]+/g, "");
+      if (!compact) continue;
+      if (CJK_RE.test(compact) || compact.length >= 5) {
+        handleSubstrSet.add(compact);
+      } else if (compact.length === 4) {
+        handleBoundedSet.add(compact);
+      }
+    }
+
+    let cjkRegex = null;
+    if (cjk.length > 0) {
+      cjk.sort((a, b) => b.length - a.length);
+      cjkRegex = new RegExp(`(?:${cjk.map(escapeRegex).join("|")})`, "iu");
+    }
+
+    const parts = [];
+    if (hashTerms.length > 0) {
+      hashTerms.sort((a, b) => b.length - a.length);
+      parts.push(`(?<![\\p{L}\\p{N}#])(?:${hashTerms.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}])`);
+    }
+    if (plainTerms.length > 0) {
+      plainTerms.sort((a, b) => b.length - a.length);
+      parts.push(`(?<![\\p{L}\\p{N}])(?:${plainTerms.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}])`);
+    }
+    let keywordRegex = null;
+    if (parts.length > 0) {
+      try {
+        keywordRegex = new RegExp(parts.join("|"), "iu");
+      } catch {
+        if (plainTerms.length > 0) {
+          keywordRegex = new RegExp(`\\b(?:${plainTerms.map(escapeRegex).join("|")})\\b`, "i");
+        }
+      }
+    }
+
+    const handleSubstrTerms = Array.from(handleSubstrSet).sort((a, b) => b.length - a.length);
+    const handleSubstrRegex =
+      handleSubstrTerms.length > 0
+        ? new RegExp(`(?:${handleSubstrTerms.map(escapeRegex).join("|")})`, "iu")
+        : null;
+
+    const handleBoundedTerms = Array.from(handleBoundedSet).sort((a, b) => b.length - a.length);
+    const handleBoundedRegex =
+      handleBoundedTerms.length > 0
+        ? new RegExp(`(?:^|[_\\-.])(${handleBoundedTerms.map(escapeRegex).join("|")})(?:$|[_\\-.0-9])`, "iu")
+        : null;
+
+    return { keywordRegex, cjkRegex, handleSubstrRegex, handleBoundedRegex };
+  }
+
+  function matchKeywordInText(text, matchers) {
+    if (!matchers || (!matchers.keywordRegex && !matchers.cjkRegex) || !text) return "";
+    const norm = normalizeForKeywordMatch(text);
+    if (matchers.cjkRegex) {
+      const cm = matchers.cjkRegex.exec(norm);
+      if (cm) return cm[0];
+    }
+    if (matchers.keywordRegex) {
+      const m = matchers.keywordRegex.exec(norm);
+      if (m) return m[0];
+    }
+    return "";
+  }
+
+  function matchHandleKeyword(rawHandle, matchers) {
+    if (!matchers || !rawHandle) return "";
+    const raw = normalizeForKeywordMatch(rawHandle).replace(/^@+/, "");
+    if (!raw) return "";
+    if (matchers.handleBoundedRegex) {
+      const bm = matchers.handleBoundedRegex.exec(raw);
+      if (bm) return bm[1] || bm[0];
+    }
+    if (matchers.handleSubstrRegex) {
+      const compact = raw.replace(/[\s'’‘・\-_.]+/g, "");
+      if (compact) {
+        const sm = matchers.handleSubstrRegex.exec(compact);
+        if (sm) return sm[0];
+      }
+    }
+    return "";
+  }
+
+  function getEffectiveVideoScore(st, thr, multiFrameVideo = true) {
+    if (!multiFrameVideo || !st || !st.frameStats || !(st.frameStats.count > 0)) {
+      return st ? st.score : 0;
+    }
+    const fs = st.frameStats;
+    const allScores = [
+      st.score,
+      ...(Array.isArray(fs.scores) ? fs.scores : typeof fs.maxScore === "number" ? [fs.maxScore] : []),
+    ]
+      .filter((s) => typeof s === "number")
+      .sort((a, b) => b - a);
+    const maxS = allScores.length > 0 ? allScores[0] : st.score;
+    const secondS = allScores.length >= 2 ? allScores[1] : maxS;
+    const highConfThr = Math.min(0.92, thr + 0.25);
+    return maxS >= highConfThr ? maxS : secondS;
+  }
+
   globalThis.DG_CONFIG = {
     DEFAULT_COMPANION_URL,
     COMPANION_HEALTH_TIMEOUT_MS,
@@ -487,12 +710,22 @@
     DEFAULT_SETTINGS,
     normalizeHandle,
     normalizeKeyword,
+    normalizeForKeywordMatch,
     getActiveKeywords,
+    buildKeywordMatchers,
+    matchKeywordInText,
+    matchHandleKeyword,
     getModelSpec,
     getPresetThreshold,
     getEffectiveThreshold,
     getEffectivePreset,
+    getEffectiveVideoScore,
     formatThreshold,
     migrateSettings,
+    getMigratedStoragePatch,
+    parseCompanionUrl,
+    isAllowedTwimgUrl,
+    mediaKeyFromUrl,
+    optimizeTwimgUrl,
   };
 })();

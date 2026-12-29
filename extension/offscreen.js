@@ -156,16 +156,21 @@
           await new Promise((resolve) => {
             const tx = db.transaction("scores", "readwrite");
             const store = tx.objectStore("scores");
-            const req = store.index("by_model").getAll(IDBKeyRange.only(modelId));
-            req.onsuccess = () => {
-              const all = Array.isArray(req.result) ? req.result : [];
-              if (all.length > PERSISTENT_CACHE_LIMIT) {
-                all.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-                const dropCount = all.length - PERSISTENT_CACHE_LIMIT;
-                for (let i = 0; i < dropCount; i++) {
-                  store.delete(all[i].key);
+            const idx = store.index("by_model");
+            const countReq = idx.count(IDBKeyRange.only(modelId));
+            countReq.onsuccess = () => {
+              if ((countReq.result || 0) <= PERSISTENT_CACHE_LIMIT) return;
+              const req = idx.getAll(IDBKeyRange.only(modelId));
+              req.onsuccess = () => {
+                const all = Array.isArray(req.result) ? req.result : [];
+                if (all.length > PERSISTENT_CACHE_LIMIT) {
+                  all.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+                  const dropCount = all.length - PERSISTENT_CACHE_LIMIT;
+                  for (let i = 0; i < dropCount; i++) {
+                    store.delete(all[i].key);
+                  }
                 }
-              }
+              };
             };
             tx.oncomplete = () => resolve();
             tx.onerror = () => resolve();
@@ -194,6 +199,30 @@
     percent: 0,
   };
   let lastProgressBroadcastAt = 0;
+  let initInFlight = false;
+  let downloadStartWaiters = [];
+
+  function resolveDownloadStartWaiters() {
+    if (!downloadStartWaiters.length) return;
+    const waiters = downloadStartWaiters;
+    downloadStartWaiters = [];
+    const snap = getStatusSnapshot();
+    for (const resolve of waiters) resolve(snap);
+  }
+
+  function isActiveDownloadPhase(phase) {
+    return phase === "downloading" || phase === "verifying" || phase === "initializing";
+  }
+
+  async function fetchWithTimeout(url, options, timeoutMs) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   const stats = {
     requests: 0,
@@ -240,6 +269,9 @@
 
   function updateProgress(patch, forceBroadcast = false) {
     downloadProgress = { ...downloadProgress, ...patch };
+    if (isActiveDownloadPhase(downloadProgress.phase)) {
+      resolveDownloadStartWaiters();
+    }
     const now = performance.now();
     if (!forceBroadcast && now - lastProgressBroadcastAt < 120) return;
     lastProgressBroadcastAt = now;
@@ -369,7 +401,7 @@
     }
   }
 
-  async function readResponseWithProgress(res, modelId, fallbackTotalBytes) {
+  async function readResponseWithProgress(res, modelId, fallbackTotalBytes, abortController = null) {
     const headerLen = Number(res.headers.get("content-length") || 0);
     const totalBytes = headerLen > 0 ? headerLen : fallbackTotalBytes || 0;
 
@@ -400,8 +432,28 @@
       true
     );
 
+    const STALL_TIMEOUT_MS = 20000;
     while (true) {
-      const { done, value } = await reader.read();
+      let stallTimer = null;
+      let readResult;
+      try {
+        readResult = await Promise.race([
+          reader.read(),
+          new Promise((_, reject) => {
+            stallTimer = setTimeout(() => {
+              if (abortController) {
+                try {
+                  abortController.abort();
+                } catch {}
+              }
+              reject(new Error(`Model download stalled for ${modelId}`));
+            }, STALL_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        if (stallTimer) clearTimeout(stallTimer);
+      }
+      const { done, value } = readResult;
       if (done) break;
       if (value && value.byteLength > 0) {
         chunks.push(value);
@@ -420,10 +472,13 @@
 
     const merged = new Uint8Array(receivedBytes);
     let offset = 0;
-    for (const chunk of chunks) {
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
       merged.set(chunk, offset);
       offset += chunk.byteLength;
+      chunks[i] = null;
     }
+    chunks.length = 0;
     updateProgress(
       {
         phase: "downloading",
@@ -486,12 +541,16 @@
     const db = await openModelDb();
     if (!db) return false;
     try {
+      const arrayBuf =
+        bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer
+          : bytes.slice().buffer;
       await new Promise((resolve, reject) => {
         const tx = db.transaction("models", "readwrite");
         tx.objectStore("models").put({
           id: spec.id,
           sha256: String(spec.sha256 || ""),
-          bytes: bytes.slice().buffer,
+          bytes: arrayBuf,
           updatedAt: Date.now(),
         });
         tx.oncomplete = () => resolve();
@@ -547,10 +606,17 @@
       }
     }
 
-    // 3. Remote download with progress + SHA-256 verification
+    // 3. Remote download with progress + stall timeout + SHA-256 verification
     const remoteBase = (DG.MODEL_REMOTE_BASE_URL || "").trim().replace(/\/+$/, "");
     if (remoteBase) {
-      const res = await fetch(`${remoteBase}/${onnxFile}`);
+      const controller = new AbortController();
+      const headerTimer = setTimeout(() => controller.abort(), 20000);
+      let res;
+      try {
+        res = await fetch(`${remoteBase}/${onnxFile}`, { signal: controller.signal });
+      } finally {
+        clearTimeout(headerTimer);
+      }
       if (!res.ok) {
         const hint =
           res.status === 401 || res.status === 403
@@ -558,7 +624,7 @@
             : "";
         throw new Error(`Failed to download ${onnxFile} (HTTP ${res.status})${hint}`);
       }
-      const bytes = await readResponseWithProgress(res, spec.id, spec.sizeBytes);
+      const bytes = await readResponseWithProgress(res, spec.id, spec.sizeBytes, controller);
       await verifyChecksum(bytes, spec.sha256, spec.id);
 
       let storedInCache = false;
@@ -700,6 +766,7 @@
     const wasAbortedBefore = ortWasmAborted;
     lastAttemptWasStaleAbort = false;
 
+    initInFlight = true;
     try {
       if (!ort || !ort.InferenceSession) {
         throw new Error("onnxruntime-web (ort) failed to load in offscreen document");
@@ -716,11 +783,17 @@
         }
       } else {
         // "auto": try WebGPU fast; fall back to WASM lite on error or slow probe (> 250ms)
+        let fast = null;
+        let webgpuErr = null;
         try {
-          const fast = await initWebGpuFast();
-          if (fast.probeMs <= DG.WEBGPU_PROBE_MAX_MS) {
-            chosen = fast;
-          } else {
+          fast = await initWebGpuFast();
+        } catch (err) {
+          webgpuErr = err;
+        }
+        if (fast && fast.probeMs <= DG.WEBGPU_PROBE_MAX_MS) {
+          chosen = fast;
+        } else {
+          if (fast) {
             console.warn(
               `[danganguard] WebGPU probe ${fast.probeMs}ms > ${DG.WEBGPU_PROBE_MAX_MS}ms; falling back to WASM lite`
             );
@@ -734,9 +807,9 @@
                 `WebGPU probe ${fast.probeMs}ms > ${DG.WEBGPU_PROBE_MAX_MS}ms; WASM fallback failed (${String(wasmErr)})`
               );
             }
+          } else {
+            chosen = await fallbackToWasmLite(webgpuErr, "WebGPU auto init failed");
           }
-        } catch (err) {
-          chosen = await fallbackToWasmLite(err, "WebGPU auto init failed");
         }
       }
 
@@ -767,39 +840,23 @@
         { phase: "error", modelId: null, receivedBytes: 0, totalBytes: 0, percent: 0 },
         true
       );
+    } finally {
+      initInFlight = false;
+      resolveDownloadStartWaiters();
     }
 
     return getStatusSnapshot();
   }
 
-  function optimizeTwimgUrl(rawUrl) {
-    try {
-      const u = new URL(rawUrl);
-      if (u.hostname === "pbs.twimg.com" && u.pathname.startsWith("/media/")) {
-        const cur = u.searchParams.get("name");
-        if (cur && ["large", "orig", "4096x4096", "medium"].includes(cur)) {
-          u.searchParams.set("name", "small");
-          return u.toString();
-        }
-      }
-      if (u.hostname === "pbs.twimg.com" && u.pathname.startsWith("/profile_images/")) {
-        const nextPath = u.pathname.replace(
-          /_(normal|bigger|mini|200x200)(\.[a-z0-9]+)$/i,
-          "_400x400$2"
-        );
-        if (nextPath !== u.pathname) {
-          u.pathname = nextPath;
-          return u.toString();
-        }
-      }
-    } catch (_) {}
-    return rawUrl;
-  }
+  const ALLOWED_IMAGE_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i;
 
   async function fetchImageBitmap(item) {
     if (item.image_b64) {
       const raw = String(item.image_b64).trim();
       const dataUrl = raw.startsWith("data:") ? raw : `data:image/jpeg;base64,${raw}`;
+      if (!ALLOWED_IMAGE_DATA_URL_RE.test(dataUrl)) {
+        throw new Error("Unsupported image data URL");
+      }
       const res = await fetch(dataUrl);
       if (!res.ok) throw new Error(`decode_b64 HTTP ${res.status}`);
       const blob = await res.blob();
@@ -807,11 +864,14 @@
     }
     if (item.url) {
       const origUrl = String(item.url).trim();
-      const fastUrl = optimizeTwimgUrl(origUrl);
+      if (!DG.isAllowedTwimgUrl(origUrl)) {
+        throw new Error("Disallowed image URL origin");
+      }
+      const fastUrl = DG.optimizeTwimgUrl(origUrl);
       const fetchOpts = { credentials: "omit", cache: "force-cache" };
-      let res = await fetch(fastUrl, fetchOpts);
+      let res = await fetchWithTimeout(fastUrl, fetchOpts, 12000);
       if (!res.ok && fastUrl !== origUrl) {
-        res = await fetch(origUrl, fetchOpts);
+        res = await fetchWithTimeout(origUrl, fetchOpts, 12000);
       }
       if (!res.ok) throw new Error(`fetch HTTP ${res.status}`);
       const blob = await res.blob();
@@ -1006,8 +1066,18 @@
     if (!msg || msg.target !== "offscreen") return false;
 
     if (msg.type === "OFFSCREEN_STATUS") {
+      if (initInFlight && !msg.forceReinit) {
+        sendResponse({ ok: true, status: getStatusSnapshot() });
+        return false;
+      }
       if (msg.init || msg.forceReinit) {
-        enqueueOp(() => ensureEngineUnlocked(msg.browserModelPreference || "auto", !!msg.forceReinit))
+        const initPromise = enqueueOp(() =>
+          ensureEngineUnlocked(msg.browserModelPreference || "auto", !!msg.forceReinit)
+        );
+        const dlStartPromise = new Promise((resolve) => {
+          downloadStartWaiters.push(resolve);
+        });
+        Promise.race([initPromise, dlStartPromise])
           .then((status) => sendResponse({ ok: true, status }))
           .catch((err) => sendResponse({ ok: false, error: String(err) }));
       } else {

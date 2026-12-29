@@ -1,13 +1,14 @@
 importScripts("config.js");
 
 const {
-  DEFAULT_COMPANION_URL,
   COMPANION_HEALTH_TIMEOUT_MS,
   REPORT_API_URL,
   ENGINE_STATUS,
   DEFAULT_SETTINGS,
   getEffectiveThreshold,
   migrateSettings,
+  getMigratedStoragePatch,
+  parseCompanionUrl,
 } = globalThis.DG_CONFIG;
 const PROBE_CACHE_TTL_MS = 2000;
 const COMPANION_CLASSIFY_TIMEOUT_MS = 15000;
@@ -21,8 +22,10 @@ const PENDING_CHANGELOG_VERSION_KEY = "dr2g_pending_changelog_version";
 
 let cachedProbe = null;
 let cachedProbeAt = 0;
+let cachedProbeUrl = "";
 let creatingOffscreen = null;
 let blockedStatsChain = Promise.resolve();
+let reportsStorageChain = Promise.resolve();
 let latestDownloadProgress = null;
 const xTabIds = new Set();
 
@@ -65,46 +68,41 @@ async function getSettings() {
   const raw = await chrome.storage.local.get(DEFAULT_SETTINGS);
   const { settings, migrated } = migrateSettings(raw);
   if (migrated) {
-    await chrome.storage.local.set({
-      calibrationVersion: settings.calibrationVersion,
-      threshold: settings.threshold,
-      preset: settings.preset,
-      useCompanionApp: settings.useCompanionApp,
-      browserModelPreference: settings.browserModelPreference,
-      modelThresholds: settings.modelThresholds,
-      modelPresets: settings.modelPresets,
-      customKeywords: settings.customKeywords,
-      useDr2JpPreset: settings.useDr2JpPreset,
-      filterUsernames: settings.filterUsernames,
-      includeProfileIcons: settings.includeProfileIcons,
-    });
+    await chrome.storage.local.set(getMigratedStoragePatch(settings));
   }
   return settings;
 }
 
-async function hasCompanionPermission() {
+async function hasCompanionPermission(companionUrl) {
   if (!chrome.permissions || typeof chrome.permissions.contains !== "function") {
     return false;
   }
+  const parsed = parseCompanionUrl(companionUrl);
+  if (!parsed) return false;
   try {
-    return await chrome.permissions.contains({ origins: ["http://127.0.0.1/*"] });
+    return await chrome.permissions.contains({ origins: [parsed.originPattern] });
   } catch (_) {
     return false;
   }
 }
 
 async function probeCompanionApp(companionUrl, force = false) {
+  const parsed = parseCompanionUrl(companionUrl);
+  if (!parsed) {
+    return { online: false, health: null, error: "Invalid companion URL" };
+  }
   const now = Date.now();
-  if (!force && cachedProbe && now - cachedProbeAt < PROBE_CACHE_TTL_MS) {
+  if (
+    !force &&
+    cachedProbe &&
+    cachedProbeUrl === parsed.baseUrl &&
+    now - cachedProbeAt < PROBE_CACHE_TTL_MS
+  ) {
     return cachedProbe;
   }
-  const base = (typeof companionUrl === "string" && companionUrl.trim()
-    ? companionUrl.trim()
-    : DEFAULT_COMPANION_URL
-  ).replace(/\/+$/, "");
   try {
     const res = await fetchWithTimeout(
-      `${base}/health`,
+      `${parsed.baseUrl}/health`,
       { method: "GET" },
       COMPANION_HEALTH_TIMEOUT_MS
     );
@@ -117,6 +115,7 @@ async function probeCompanionApp(companionUrl, force = false) {
   } catch (err) {
     cachedProbe = { online: false, health: null, error: String(err) };
   }
+  cachedProbeUrl = parsed.baseUrl;
   cachedProbeAt = Date.now();
   return cachedProbe;
 }
@@ -239,7 +238,7 @@ async function resolveEngineStatus({
   const companionEnabled = !!settings.useCompanionApp;
   let companionPermitted = false;
   if (companionEnabled) {
-    companionPermitted = await hasCompanionPermission();
+    companionPermitted = await hasCompanionPermission(settings.companionUrl);
     if (companionPermitted) {
       const probe = await probeCompanionApp(settings.companionUrl, force);
       if (probe.online) {
@@ -249,6 +248,7 @@ async function resolveEngineStatus({
           browserRuntime: "local",
           localOnline: true,
           companionEnabled: true,
+          companionPermitted: true,
           companionOnline: true,
           health: probe.health,
           browserReady: false,
@@ -271,19 +271,27 @@ async function resolveEngineStatus({
         browserStats: st.stats,
         downloadProgress: st.downloadProgress || null,
         companionEnabled,
+        companionPermitted,
         companionOnline: false,
         browserReady: true,
         error: null,
       };
     }
-    const downloading = !!(st && isDownloadingPhase(st.downloadProgress));
+    const effectiveProgress =
+      st && isDownloadingPhase(st.downloadProgress)
+        ? st.downloadProgress
+        : isDownloadingPhase(latestDownloadProgress)
+          ? latestDownloadProgress
+          : (st && st.downloadProgress) || null;
+    const downloading = !!isDownloadingPhase(effectiveProgress);
     return {
       status: downloading ? ENGINE_STATUS.DOWNLOADING : ENGINE_STATUS.SERVER_OFF,
-      activeModel: (st && st.downloadProgress && st.downloadProgress.modelId) || "danganguard",
+      activeModel: (effectiveProgress && effectiveProgress.modelId) || "danganguard",
       crossOriginIsolated: !!(st && st.crossOriginIsolated),
       wasmThreads: (st && st.wasmThreads) ?? 1,
-      downloadProgress: (st && st.downloadProgress) || null,
+      downloadProgress: effectiveProgress,
       companionEnabled,
+      companionPermitted,
       companionOnline: false,
       browserReady: false,
       error: downloading ? null : (st && st.error) || "Browser model failed to initialize",
@@ -293,6 +301,7 @@ async function resolveEngineStatus({
       status: ENGINE_STATUS.SERVER_OFF,
       activeModel: "danganguard",
       companionEnabled,
+      companionPermitted,
       companionOnline: false,
       browserReady: false,
       error: String(err),
@@ -367,37 +376,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  if (msg.type === "HEALTH") {
-    resolveEngineStatus({ forceReinit: false })
-      .then((engine) => {
-        updateActionBadge(engine.status);
-        sendResponse({
-          ok: engine.browserReady,
-          engine,
-          error: engine.error,
-        });
-      })
-      .catch((err) => {
-        updateActionBadge(ENGINE_STATUS.SERVER_OFF);
-        sendResponse({ ok: false, error: String(err) });
-      });
-    return true;
-  }
-
   if (msg.type === "CLASSIFY_BATCH") {
     const items = msg.items || [];
 
     (async () => {
       const settings = await getSettings();
-      if (settings.useCompanionApp && (await hasCompanionPermission())) {
-        const base = (typeof settings.companionUrl === "string" && settings.companionUrl.trim()
-          ? settings.companionUrl.trim()
-          : DEFAULT_COMPANION_URL
-        ).replace(/\/+$/, "");
+      const parsedCompanion = settings.useCompanionApp
+        ? parseCompanionUrl(settings.companionUrl)
+        : null;
+      if (parsedCompanion && (await hasCompanionPermission(parsedCompanion.baseUrl))) {
         const localThreshold = getEffectiveThreshold(settings, "danganguard-heavy");
         try {
           const res = await fetchWithTimeout(
-            `${base}/classify`,
+            `${parsedCompanion.baseUrl}/classify`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -409,9 +400,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           const data = await res.json();
           cachedProbe = {
             online: true,
-            health: cachedProbe ? cachedProbe.health : null,
+            health: cachedProbe && cachedProbeUrl === parsedCompanion.baseUrl ? cachedProbe.health : null,
             error: null,
           };
+          cachedProbeUrl = parsedCompanion.baseUrl;
           cachedProbeAt = Date.now();
           updateActionBadge(ENGINE_STATUS.LOCAL_SERVER);
           sendResponse({
@@ -424,6 +416,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         } catch (err) {
           cachedProbe = { online: false, health: null, error: String(err) };
+          cachedProbeUrl = parsedCompanion.baseUrl;
           cachedProbeAt = Date.now();
         }
       }
@@ -469,9 +462,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 /**
- * Single pluggable report sink.
- * Default: deduplicated local storage under `dr2g_reports` + silent local-server mirror when online.
+ * Submit a user-initiated false-positive or missed-spoiler report to the
+ * Cloudflare Worker + D1 endpoint and persist a deduplicated copy locally
+ * under `dr2g_reports`.
  */
+function enqueueReportsStorageUpdate(fn) {
+  const next = reportsStorageChain.then(fn, fn);
+  reportsStorageChain = next.catch(() => {});
+  return next;
+}
+
 async function submitReport(payload) {
   if (!payload || (payload.verdict !== "fp" && payload.verdict !== "fn")) {
     throw new Error("Invalid report payload");
@@ -496,7 +496,7 @@ async function submitReport(payload) {
   };
 
   const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-  const extVersion = (manifest && manifest.version) || "1.1.3";
+  const extVersion = (manifest && manifest.version) || "unknown";
   const remoteReportBase = typeof REPORT_API_URL === "string" ? REPORT_API_URL.trim().replace(/\/+$/, "") : "";
   let uploaded = false;
   let uploadStatus = null;
@@ -528,20 +528,23 @@ async function submitReport(payload) {
     }
   }
 
-  const dedupKey = `${report.media_key}::${report.verdict}`;
-  const stored = await chrome.storage.local.get({ [REPORTS_STORAGE_KEY]: [] });
-  const existing = Array.isArray(stored[REPORTS_STORAGE_KEY]) ? stored[REPORTS_STORAGE_KEY] : [];
-  const filtered = existing.filter(
-    (r) => r && `${r.media_key || ""}::${r.verdict || ""}` !== dedupKey
-  );
-  filtered.push(report);
-  const capped =
-    filtered.length > REPORTS_MAX_ITEMS
-      ? filtered.slice(filtered.length - REPORTS_MAX_ITEMS)
-      : filtered;
-  await chrome.storage.local.set({ [REPORTS_STORAGE_KEY]: capped });
+  const count = await enqueueReportsStorageUpdate(async () => {
+    const dedupKey = `${report.media_key}::${report.verdict}`;
+    const stored = await chrome.storage.local.get({ [REPORTS_STORAGE_KEY]: [] });
+    const existing = Array.isArray(stored[REPORTS_STORAGE_KEY]) ? stored[REPORTS_STORAGE_KEY] : [];
+    const filtered = existing.filter(
+      (r) => r && `${r.media_key || ""}::${r.verdict || ""}` !== dedupKey
+    );
+    filtered.push(report);
+    const capped =
+      filtered.length > REPORTS_MAX_ITEMS
+        ? filtered.slice(filtered.length - REPORTS_MAX_ITEMS)
+        : filtered;
+    await chrome.storage.local.set({ [REPORTS_STORAGE_KEY]: capped });
+    return capped.length;
+  });
 
-  return { ok: true, count: capped.length, uploaded, uploadStatus };
+  return { ok: true, count, uploaded, uploadStatus };
 }
 
 async function removeReport(payload) {
@@ -556,7 +559,7 @@ async function removeReport(payload) {
   if (remoteReportBase) {
     try {
       const manifest = chrome.runtime.getManifest && chrome.runtime.getManifest();
-      const extVersion = (manifest && manifest.version) || "1.1.3";
+      const extVersion = (manifest && manifest.version) || "unknown";
       const res = await fetchWithTimeout(
         `${remoteReportBase}/v1/report`,
         {
@@ -581,14 +584,17 @@ async function removeReport(payload) {
     }
   }
 
-  const stored = await chrome.storage.local.get({ [REPORTS_STORAGE_KEY]: [] });
-  const existing = Array.isArray(stored[REPORTS_STORAGE_KEY]) ? stored[REPORTS_STORAGE_KEY] : [];
-  const filtered = existing.filter((r) => {
-    if (!r || String(r.media_key || "") !== mediaKey) return true;
-    if (verdict && r.verdict !== verdict) return true;
-    return false;
+  const count = await enqueueReportsStorageUpdate(async () => {
+    const stored = await chrome.storage.local.get({ [REPORTS_STORAGE_KEY]: [] });
+    const existing = Array.isArray(stored[REPORTS_STORAGE_KEY]) ? stored[REPORTS_STORAGE_KEY] : [];
+    const filtered = existing.filter((r) => {
+      if (!r || String(r.media_key || "") !== mediaKey) return true;
+      if (verdict && r.verdict !== verdict) return true;
+      return false;
+    });
+    await chrome.storage.local.set({ [REPORTS_STORAGE_KEY]: filtered });
+    return filtered.length;
   });
-  await chrome.storage.local.set({ [REPORTS_STORAGE_KEY]: filtered });
 
-  return { ok: true, count: filtered.length };
+  return { ok: true, count };
 }
