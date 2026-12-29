@@ -107,6 +107,7 @@
     'div[role="listitem"] > div[role="link"][data-href*="/status/"]',
   ].join(", ");
   const CJK_RE = /[\u3040-\u30FF\u4E00-\u9FFF]/;
+  const TWEET_TEXT_SELECTOR = '[data-testid="tweetText"], div[lang], div[dir="auto"].whitespace-pre-wrap';
 
   function normalizeForKeywordMatch(str) {
     return String(str || "").normalize("NFKC").replace(/×/g, "x").replace(/[’‘]/g, "'");
@@ -213,7 +214,7 @@
   function getTweetTextNodes(scope, ignoreNestedQuote) {
     if (!scope) return [];
     const nodes = [];
-    const candidates = scope.querySelectorAll('[data-testid="tweetText"], div[lang]');
+    const candidates = scope.querySelectorAll(TWEET_TEXT_SELECTOR);
     for (const node of candidates) {
       if (node.closest(".dr2g-controls, .dr2g-tweet-controls")) continue;
       if (ignoreNestedQuote) {
@@ -321,7 +322,7 @@
   function extractTweetFilterText(article) {
     if (!article) return "";
     const parts = [];
-    const textNodes = article.querySelectorAll('[data-testid="tweetText"], div[lang], [data-testid="card.wrapper"]');
+    const textNodes = article.querySelectorAll(`${TWEET_TEXT_SELECTOR}, [data-testid="card.wrapper"]`);
     for (const n of textNodes) {
       if (n.closest(".dr2g-controls, .dr2g-tweet-controls")) continue;
       const txt = (n.textContent || "").trim();
@@ -3699,9 +3700,17 @@
       const hasMediaOrText =
         node.tagName === "IMG" ||
         node.tagName === "VIDEO" ||
-        !!node.querySelector('img, video, [data-testid="tweetText"], div[lang], [data-testid="card.wrapper"]');
+        node.matches(`${TWEET_TEXT_SELECTOR}, [data-testid="card.wrapper"]`) ||
+        !!node.querySelector(`img, video, ${TWEET_TEXT_SELECTOR}, [data-testid="card.wrapper"]`);
       if (inArticle && !hasMediaOrText) continue;
       scanRoot(node);
+      if (
+        inArticle &&
+        settings.blurTweetText &&
+        (node.matches(TWEET_TEXT_SELECTOR) || !!node.querySelector(TWEET_TEXT_SELECTOR))
+      ) {
+        syncTweetTextBlurForEl(node);
+      }
       if (node.tagName === "VIDEO" || node.querySelector("video")) {
         const wrapper = node.closest(VIDEO_CONTAINER_SELECTOR) || node.parentElement;
         if (wrapper) {
