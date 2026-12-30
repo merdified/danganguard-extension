@@ -207,6 +207,15 @@
 
   const CHANGELOG = [
     {
+      version: "1.1.5",
+      date: "2026-12-30",
+      changes: [
+        "Hid matched keywords and \"Trust @handle\" buttons on hidden spoiler overlays until revealed so usernames and keywords don't give spoilers away.",
+        "Added an Extras toggle (\"Show Trust button on hidden spoilers\", off by default) if you prefer keeping the Trust button visible before revealing.",
+        "Fixed on-screen videos briefly flashing unblurred before video frame checks start while waiting for the video to load.",
+      ],
+    },
+    {
       version: "1.1.4",
       date: "2026-12-29",
       changes: [
