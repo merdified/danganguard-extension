@@ -21,6 +21,7 @@
         trustedHandles: [],
         showBadges: false,
         useLegacyBadges: false,
+        showTrustWhileHidden: false,
         badgeVerbosity: "simple",
         hideWhileScanning: true,
         includeVideoThumbs: true,
@@ -718,13 +719,8 @@
       article.classList.add("dr2g-tweet-keyword-blocked");
       kst.controls.classList.remove("dr2g-tweet-controls-revealed");
       kst.badge.className = "dr2g-badge dr2g-blocked";
-      kst.badge.textContent = showDetails ? `Spoiler (${kw}) · Show` : "Spoiler keyword · Show";
-      setTooltip(
-        kst.badge,
-        showDetails
-          ? `Blocked by keyword "${kw}". Click to show.`
-          : "Matched a filtered keyword. Click to show."
-      );
+      kst.badge.textContent = "Spoiler keyword · Show";
+      setTooltip(kst.badge, "Matched a filtered keyword. Click to show.");
       article.querySelectorAll("video").forEach((v) => {
         if (!v.paused) v.pause();
       });
@@ -735,11 +731,16 @@
       kst.controls.classList.add("dr2g-tweet-controls-revealed");
       kst.badge.className = "dr2g-badge dr2g-revealed";
       kst.badge.textContent = showDetails ? `Shown (${kw}) · Hide` : "Shown · Hide";
-      setTooltip(kst.badge, "Click to hide this post again.");
+      setTooltip(
+        kst.badge,
+        showDetails
+          ? `Matched keyword "${kw}". Click to hide again.`
+          : "Click to hide this post again."
+      );
     }
 
     if (kst.trustBtn) {
-      if (kst.handle) {
+      if (kst.handle && (kst.revealed || settings.showTrustWhileHidden)) {
         kst.trustBtn.textContent = `Trust @${kst.handle}`;
         setTooltip(kst.trustBtn, `Don't filter posts from @${kst.handle}.`);
         kst.trustBtn.classList.remove("dr2g-hidden");
@@ -943,13 +944,8 @@
       item.classList.add("dr2g-sidebar-keyword-blocked");
       sst.controls.classList.remove("dr2g-sidebar-controls-revealed", "dr2g-sidebar-controls-overlay-revealed");
       sst.badge.className = "dr2g-badge dr2g-blocked";
-      sst.badge.textContent = showDetails ? `Spoiler (${kw}) · Show` : "Spoiler · Show";
-      setTooltip(
-        sst.badge,
-        showDetails
-          ? `Blocked by keyword "${kw}". Click to show.`
-          : "Matched a filtered keyword. Click to show."
-      );
+      sst.badge.textContent = "Spoiler · Show";
+      setTooltip(sst.badge, "Matched a filtered keyword. Click to show.");
       recordSpoilerBlocked(`sidebar:${kw}:${(sst.textSig || "").slice(0, 48)}`);
     } else {
       item.classList.remove("dr2g-sidebar-keyword-blocked");
@@ -957,7 +953,12 @@
       sst.controls.classList.toggle("dr2g-sidebar-controls-overlay-revealed", useOverlayRevealed);
       sst.badge.className = "dr2g-badge dr2g-revealed";
       sst.badge.textContent = showDetails ? `Shown (${kw}) · Hide` : "Shown · Hide";
-      setTooltip(sst.badge, "Click to hide again.");
+      setTooltip(
+        sst.badge,
+        showDetails
+          ? `Matched keyword "${kw}". Click to hide again.`
+          : "Click to hide again."
+      );
     }
   }
 
@@ -1161,6 +1162,9 @@
     frameResultCache.clear();
     frameRetryCounts.clear();
     frameInflightKeys.clear();
+    for (const timer of frameAwaitReadyTimers.values()) clearTimeout(timer);
+    frameAwaitReadyTimers.clear();
+    frameAwaitTimedOutKeys.clear();
     for (const el of trackedEls) {
       const st = tracked.get(el);
       if (!st || !isTrackedLive(el, st)) continue;
@@ -1337,8 +1341,18 @@
   const resultCache = new Map();
   // Map mediaKey -> { maxScore, count, targetCount, timedOut, captureMs, serverMs, totalMs, status, retrying }
   const frameResultCache = new Map();
+  const VIDEO_READY_WAIT_MS = 2500;
   const frameInflightKeys = new Set();
   const frameRetryCounts = new Map();
+  const frameAwaitReadyTimers = new Map();
+  const frameAwaitTimedOutKeys = new Set();
+  function clearAwaitVideoReady(mediaKey) {
+    const timer = frameAwaitReadyTimers.get(mediaKey);
+    if (timer) {
+      clearTimeout(timer);
+      frameAwaitReadyTimers.delete(mediaKey);
+    }
+  }
   // Sequential queue so off-screen video pre-sampling never contends with active playback
   const frameQueue = [];
   let frameWorkerRunning = false;
@@ -2140,7 +2154,7 @@
       st.kind === "video_thumb" &&
       settings.multiFrameVideo &&
       st.score < getActiveThreshold() &&
-      frameInflightKeys.has(st.mediaKey);
+      (frameInflightKeys.has(st.mediaKey) || frameAwaitReadyTimers.has(st.mediaKey));
     const fs = st.frameStats;
     const isUncheckedBlock =
       st.kind === "video_thumb" &&
@@ -2250,7 +2264,7 @@
             : `Spoiler detected (${effectiveScore.toFixed(2)}). Click to show.`
         );
       }
-      updateSubButtons(st, false, !compact && !!st.handle, !compact);
+      updateSubButtons(st, false, !compact && !!st.handle && !!settings.showTrustWhileHidden, !compact);
     } else if (blocked && st.revealed) {
       img.classList.remove("dr2g-blur");
       setContainerVideoLock(img, container, false);
@@ -2291,7 +2305,7 @@
             : "Couldn't check video frames. Click to show."
         );
       }
-      updateSubButtons(st, !(fs && fs.retrying), !compact && !!st.handle, !compact);
+      updateSubButtons(st, !(fs && fs.retrying), !compact && !!st.handle && !!settings.showTrustWhileHidden, !compact);
     } else if (isUncheckedBlock && st.revealed) {
       img.classList.remove("dr2g-blur");
       setContainerVideoLock(img, container, false);
@@ -2446,7 +2460,7 @@
     const videos = container.querySelectorAll("video");
     for (const v of videos) {
       if (v.dataset.dr2gSampling === "1") continue;
-      if (v.paused) continue;
+      if (v.paused || (v.readyState < 2 && v.currentTime < 0.05)) continue;
       const rect = v.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && rect.top <= window.innerHeight + 50 && rect.bottom >= -50) {
         return true;
@@ -2460,7 +2474,7 @@
     for (const v of videos) {
       if (v === excludeVideo) continue;
       if (v.dataset.dr2gSampling === "1") continue;
-      if (v.paused) continue;
+      if (v.paused || (v.readyState < 2 && v.currentTime < 0.05)) continue;
       const r = v.getBoundingClientRect();
       if (r.width > 0 && r.height > 0 && r.top < window.innerHeight && r.bottom > 0) {
         return true;
@@ -2475,8 +2489,11 @@
     if (rect.top > window.innerHeight + 50 || rect.bottom < -50) {
       return true;
     }
-    // Or on-screen but genuinely paused at the very start before playback
-    if (video.paused && video.currentTime < 0.1) {
+    // Or on-screen but paused at the start, not yet decoded, or locked by us before playback
+    if (
+      (video.paused && (video.currentTime < 0.1 || !!video.closest(".dr2g-video-locked"))) ||
+      (video.readyState < 2 && video.currentTime < 0.05)
+    ) {
       return true;
     }
     return false;
@@ -2899,21 +2916,24 @@
   function bindReadyRetry(video, img, mediaKey) {
     if (!video || deferredVideoRetryBound.has(video)) return;
     deferredVideoRetryBound.add(video);
-    video.addEventListener(
-      "loadeddata",
-      () => {
-        deferredVideoRetryBound.delete(video);
-        const curSt = tracked.get(img);
-        if (
-          isTrackedLive(img, curSt) &&
-          !frameResultCache.has(mediaKey) &&
-          !frameInflightKeys.has(mediaKey)
-        ) {
-          maybeCheckVideoFrames(img);
-        }
-      },
-      { once: true }
-    );
+    const onReady = () => {
+      video.removeEventListener("loadeddata", onReady);
+      video.removeEventListener("canplay", onReady);
+      deferredVideoRetryBound.delete(video);
+      clearAwaitVideoReady(mediaKey);
+      const curSt = tracked.get(img);
+      if (
+        isTrackedLive(img, curSt) &&
+        !frameResultCache.has(mediaKey) &&
+        !frameInflightKeys.has(mediaKey)
+      ) {
+        if (!maybeCheckVideoFrames(img)) refreshMatchingMediaKey(mediaKey);
+      } else {
+        refreshMatchingMediaKey(mediaKey);
+      }
+    };
+    video.addEventListener("loadeddata", onReady, { once: true });
+    video.addEventListener("canplay", onReady, { once: true });
   }
 
   async function drainFrameQueue() {
@@ -3058,6 +3078,8 @@
     frameResultCache.delete(st.mediaKey);
     frameRetryCounts.delete(st.mediaKey);
     frameInflightKeys.delete(st.mediaKey);
+    clearAwaitVideoReady(st.mediaKey);
+    frameAwaitTimedOutKeys.delete(st.mediaKey);
     st.frameStats = null;
     st.revealed = false;
     applyVisualState(img);
@@ -3074,31 +3096,62 @@
   }
 
   function maybeCheckVideoFrames(img) {
-    if (!settings.enabled || !settings.multiFrameVideo) return;
+    if (!settings.enabled || !settings.multiFrameVideo) return false;
     const st = tracked.get(img);
-    if (!st || st.kind !== "video_thumb" || !st.hasResult || isTrustedEl(st)) return;
+    if (!st || st.kind !== "video_thumb" || !st.hasResult || isTrustedEl(st)) return false;
     // Thumbnail already blocked the video — no need to sample frames
-    if (st.score >= getActiveThreshold()) return;
+    if (st.score >= getActiveThreshold()) return false;
     if (frameResultCache.has(st.mediaKey)) {
       st.frameStats = frameResultCache.get(st.mediaKey);
       applyVisualState(img);
-      return;
+      return true;
     }
-    if (frameInflightKeys.has(st.mediaKey)) return;
+    if (frameInflightKeys.has(st.mediaKey)) return false;
 
     const container = resolveVideoContainer(img, st);
     const video = container ? container.querySelector("video") : null;
-    if (!video || !isOffscreenOrUnstarted(video)) return;
-    if (video.readyState < 2) {
+    if (!video || !isOffscreenOrUnstarted(video)) return false;
+    const directSrc = video.currentSrc || video.getAttribute("src") || "";
+    const canUseDirectBlob = directSrc.startsWith("https://video.twimg.com/");
+    if (!canUseDirectBlob && video.readyState < 2) {
       bindReadyRetry(video, img, st.mediaKey);
-      return;
+      const rect = video.getBoundingClientRect();
+      const isOnScreen =
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.top <= window.innerHeight + 50 &&
+        rect.bottom >= -50;
+      if (
+        isOnScreen &&
+        settings.hideWhileScanning &&
+        !st.revealed &&
+        !frameAwaitTimedOutKeys.has(st.mediaKey) &&
+        !frameAwaitReadyTimers.has(st.mediaKey)
+      ) {
+        const mediaKey = st.mediaKey;
+        const timer = setTimeout(() => {
+          frameAwaitReadyTimers.delete(mediaKey);
+          if (frameAwaitTimedOutKeys.size >= MAX_CACHE_ENTRIES) {
+            const oldest = frameAwaitTimedOutKeys.values().next().value;
+            if (oldest !== undefined) frameAwaitTimedOutKeys.delete(oldest);
+          }
+          frameAwaitTimedOutKeys.add(mediaKey);
+          refreshMatchingMediaKey(mediaKey);
+        }, VIDEO_READY_WAIT_MS);
+        frameAwaitReadyTimers.set(mediaKey, timer);
+        applyVisualState(img);
+        return true;
+      }
+      return false;
     }
+    clearAwaitVideoReady(st.mediaKey);
 
-    if (!chrome.runtime || !chrome.runtime.id) return;
+    if (!chrome.runtime || !chrome.runtime.id) return false;
     frameInflightKeys.add(st.mediaKey);
     applyVisualState(img);
     frameQueue.push({ img, mediaKey: st.mediaKey });
     drainFrameQueue();
+    return true;
   }
 
   function applyResultToEl(img, score, error = null, serverOff = false, timing = null) {
@@ -3122,9 +3175,12 @@
           : null;
       st.cached = !!(timing && timing.cached);
     }
-    applyVisualState(img);
+    let visualUpdated = false;
     if (!error && st.kind === "video_thumb" && settings.multiFrameVideo && !isTrustedEl(st)) {
-      maybeCheckVideoFrames(img);
+      visualUpdated = maybeCheckVideoFrames(img);
+    }
+    if (!visualUpdated) {
+      applyVisualState(img);
     }
   }
 
@@ -3311,9 +3367,8 @@
         st.lastVideoContainer = container;
         videoContainerOwner.set(container, img);
       }
-      applyVisualState(img);
-      if (settings.multiFrameVideo && !isTrustedEl(st)) {
-        maybeCheckVideoFrames(img);
+      if (!(settings.multiFrameVideo && !isTrustedEl(st) && maybeCheckVideoFrames(img))) {
+        applyVisualState(img);
       }
       return;
     }
@@ -3430,9 +3485,8 @@
         st.lastVideoContainer = container;
         videoContainerOwner.set(container, video);
       }
-      applyVisualState(video);
-      if (settings.multiFrameVideo && !isTrustedEl(st)) {
-        maybeCheckVideoFrames(video);
+      if (!(settings.multiFrameVideo && !isTrustedEl(st) && maybeCheckVideoFrames(video))) {
+        applyVisualState(video);
       }
       return;
     }
@@ -3572,9 +3626,8 @@
         untrackElement(img);
         continue;
       }
-      applyVisualState(img);
-      if (settings.multiFrameVideo) {
-        maybeCheckVideoFrames(img);
+      if (!(settings.multiFrameVideo && maybeCheckVideoFrames(img))) {
+        applyVisualState(img);
       }
     }
     syncAllActionBars();
@@ -3644,9 +3697,11 @@
       if (node.tagName === "VIDEO" || node.querySelector("video")) {
         const wrapper = node.closest(VIDEO_CONTAINER_SELECTOR) || node.parentElement;
         if (wrapper) {
-          const thumb = wrapper.querySelector(
-            'img[alt="Video thumbnail"], img[src*="amplify_video_thumb"], img[src*="tweet_video_thumb"], img[src*="ext_tw_video_thumb"]'
-          );
+          const thumb =
+            videoContainerOwner.get(wrapper) ||
+            wrapper.querySelector(
+              'img[alt="Video thumbnail"], img[src*="amplify_video_thumb"], img[src*="tweet_video_thumb"], img[src*="ext_tw_video_thumb"]'
+            );
           if (thumb) {
             const r = thumb.getBoundingClientRect();
             const nearView = r.width > 0 && r.top < window.innerHeight + 1000 && r.bottom > -200;
@@ -3655,8 +3710,9 @@
             } else if (!tracked.has(thumb)) {
               processImage(thumb);
             } else {
-              applyVisualState(thumb);
-              maybeCheckVideoFrames(thumb);
+              if (!maybeCheckVideoFrames(thumb)) {
+                applyVisualState(thumb);
+              }
             }
           }
         }
@@ -3846,7 +3902,7 @@
     if (keywordChanged) {
       rebuildKeywordMatcher();
     }
-    if (keywordChanged || trustedChanged || changes.enabled || changes.badgeVerbosity) {
+    if (keywordChanged || trustedChanged || changes.enabled || changes.badgeVerbosity || changes.showTrustWhileHidden) {
       refreshAllKeywordTweets();
     }
     refreshAllTracked();

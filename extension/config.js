@@ -313,6 +313,7 @@
     showPresetThresholds: false,
     showBadges: false,
     useLegacyBadges: false,
+    showTrustWhileHidden: false,
     badgeVerbosity: "simple",
     hideWhileScanning: true,
     includeVideoThumbs: true,
